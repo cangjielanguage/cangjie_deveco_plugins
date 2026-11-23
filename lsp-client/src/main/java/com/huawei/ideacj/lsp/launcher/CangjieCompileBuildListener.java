@@ -31,6 +31,7 @@ import com.huawei.ideacj.lsp.extend.ExtendRequestManager;
 import com.huawei.ideacj.lsp.listener.CangjieStartServerListener;
 import com.huawei.ideacj.lsp.ohoslauncher.CJModuleParser;
 import com.huawei.ideacj.lsp.ohoslauncher.EnvUtils;
+import com.huawei.ideacj.lsp.utils.CangjieLspBuildTrace;
 import com.huawei.ideacj.lsp.utils.CommonUtils;
 import com.huawei.ideacj.lsp.utils.LSPThreadPoolManager;
 import com.huawei.ideacj.lsp.utils.LspConfigUtils;
@@ -105,19 +106,23 @@ public class CangjieCompileBuildListener implements CompileBuildListener {
         if (!isCangjieProject(projectModel)) {
             return;
         }
+        Optional<CangjieLspBuildTrace> trace = CangjieLspBuildTrace.afterBuild(project);
         LanguageServerWrapper curWrapper = getServerWrappersFor("cj", FileUtils.projectToUri(project));
         if (curWrapper != null) {
             // check server status and details.json to decide restart or not
             if (!ServerStatus.INITIALIZED.equals(curWrapper.getStatus())) {
+                trace.ifPresent(sample -> sample.buildEnd(buildResult, "skipNotInitialized", curWrapper));
                 return;
             }
             if (!needRestart() && !needRestartWhenBuildFailed(buildResult, project)) {
+                trace.ifPresent(sample -> sample.buildEnd(buildResult, "keep", curWrapper));
                 return;
             }
-            restart(curWrapper);
+            restart(curWrapper, trace, buildResult);
         } else {
             // start without details.json check
-            startFirst();
+            trace.ifPresent(sample -> sample.buildEnd(buildResult, "start", null));
+            startFirst(trace);
         }
         VirtualFile changedFile = CangjieEditorNotificationProvider.getChangedFile();
         if (changedFile != null && CangjieEditorNotificationProvider.getIsFileChange()) {
@@ -183,15 +188,17 @@ public class CangjieCompileBuildListener implements CompileBuildListener {
         return false;
     }
 
-    private void startFirst() {
+    private void startFirst(Optional<CangjieLspBuildTrace> trace) {
         CangjieStartServerListener.initProjectCrashCount(project);
         preStartLsp(project);
         ProgressManager.getInstance().run(new Task.Backgroundable(project, "Sync for cangjie project") {
             @Override
             public void run(@NotNull ProgressIndicator progressIndicator) {
                 try {
-                    CangjieLspConfiguration.addServerDefinitionForClient(project);
+                    Project targetProject = project;
+                    CangjieLspConfiguration.addServerDefinitionForClient(targetProject);
                     TraceUtils.trace(TraceUtils.Action.LSP_START);
+                    trace.ifPresent(sample -> sample.connectionReturned("addServerDefinition", targetProject));
                 } catch (IOException e) {
                     LOG.error("Add ServerDefinition failed when sync project.");
                 }
@@ -199,10 +206,13 @@ public class CangjieCompileBuildListener implements CompileBuildListener {
         });
     }
 
-    private void restart(LanguageServerWrapper wrapper) {
+    private void restart(LanguageServerWrapper wrapper, Optional<CangjieLspBuildTrace> trace,
+            boolean isBuildSuccessful) {
         if (!(wrapper.getRequestManager() instanceof ExtendRequestManager requestManager)) {
+            trace.ifPresent(sample -> sample.buildEnd(isBuildSuccessful, "skipNoRequestManager", wrapper));
             return;
         }
+        trace.ifPresent(sample -> sample.buildEnd(isBuildSuccessful, "restart", wrapper));
         requestManager.setRestarting(true);
         removeEditorListeners(wrapper);
         List<Editor> allOpenedEditors = getAllOpenedEditors(project);
@@ -213,8 +223,10 @@ public class CangjieCompileBuildListener implements CompileBuildListener {
         preStartLsp(project);
         ExtendRequestManager finalRequestManager = requestManager;
         LSPThreadPoolManager.pool(() -> {
-            IntellijLanguageClient.initProjectConnections(project);
+            Project targetProject = project;
+            IntellijLanguageClient.initProjectConnections(targetProject);
             finalRequestManager.setRestarting(false);
+            trace.ifPresent(sample -> sample.connectionReturned("initProjectConnections", targetProject));
         });
         CommonUtils.tryDeleteDirectory(lspBuildTempPath);
     }

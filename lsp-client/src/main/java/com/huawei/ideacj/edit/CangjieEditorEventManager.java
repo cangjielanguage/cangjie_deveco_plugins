@@ -26,6 +26,8 @@ import com.huawei.ideacj.language.psi.toplevel.macronode.CjMacroExpression;
 import com.huawei.ideacj.lsp.extend.CangjieDiagnosticAnnotatorHolder;
 import com.huawei.ideacj.lsp.listener.CangjieDocumentListenerImpl;
 import com.huawei.ideacj.lsp.utils.CangjieBundle;
+import com.huawei.ideacj.lsp.utils.CangjieLspBuildTrace;
+import com.huawei.ideacj.lsp.utils.CangjieLspBuildTrace.Outcome;
 import com.huawei.ideacj.lsp.utils.Constants;
 import com.huawei.ideacj.lsp.utils.CrashLogPackager;
 import com.huawei.ideacj.lsp.utils.LSPThreadPoolManager;
@@ -451,20 +453,29 @@ public class CangjieEditorEventManager extends EditorEventManager {
      */
     public CompletableFuture<Either<List<CompletionItem>, CompletionList>> completionAsync(Position pos) {
         CompletableFuture<Either<List<CompletionItem>, CompletionList>> promise = new CompletableFuture<>();
+        Optional<CangjieLspBuildTrace> trace = CangjieLspBuildTrace.forProject(project);
+        long queuedAt = trace.isPresent() ? System.nanoTime() : 0;
         LSPThreadPoolManager.pool(() -> {
             try {
                 CompletableFuture<Either<List<CompletionItem>, CompletionList>> request =
                         this.requestManager.completion(new CompletionParams(super.getIdentifier(), pos));
                 if (request == null) {
                     promise.complete(null);
+                    logCompletion(trace, Outcome.REQUEST_UNAVAILABLE, queuedAt);
                     return;
                 }
                 this.completionDataHandler.reset();
                 try {
-                    promise.complete(request.get(TIME_COMPLETION, TimeUnit.MILLISECONDS));
+                    Either<List<CompletionItem>, CompletionList> result =
+                            request.get(TIME_COMPLETION, TimeUnit.MILLISECONDS);
+                    promise.complete(result);
+                    logCompletion(trace, result == null ? Outcome.NULL_REPLY : Outcome.REPLY, queuedAt);
                 } catch (InterruptedException | ExecutionException | TimeoutException e) {
                     timeoutCrashCheck(requestManager);
                     promise.complete(null);
+                    Outcome outcome = e instanceof TimeoutException ? Outcome.TIMEOUT
+                            : e instanceof InterruptedException ? Outcome.INTERRUPTED : Outcome.REQUEST_ERROR;
+                    logCompletion(trace, outcome, queuedAt);
                 }
             } catch (JsonRpcException var8) {
                 LOG.warn("Completion error");
@@ -472,9 +483,14 @@ public class CangjieEditorEventManager extends EditorEventManager {
                 TraceUtils.trace(TraceUtils.Action.LSP_CRASH);
                 CrashLogPackager.packageLogFiles();
                 promise.complete(null);
+                logCompletion(trace, Outcome.REQUEST_ERROR, queuedAt);
             }
         });
         return promise;
+    }
+
+    private void logCompletion(Optional<CangjieLspBuildTrace> trace, Outcome outcome, long queuedAt) {
+        trace.ifPresent(sample -> sample.completion(editor, wrapper, outcome, queuedAt));
     }
 
     /**

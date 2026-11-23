@@ -14,6 +14,7 @@ import com.huawei.ideacj.edit.CangjieEditorEventManager;
 import com.huawei.ideacj.edit.CangjieLSPCaretListenerImpl;
 import com.huawei.ideacj.edit.PsiElementFinder;
 import com.huawei.ideacj.language.CangJieTypes;
+import com.huawei.ideacj.lsp.utils.CangjieLspBuildTrace;
 import com.huawei.ideacj.lsp.utils.CommonUtils;
 import com.huawei.ideacj.lsp.utils.Constants;
 
@@ -99,6 +100,7 @@ class LSPCompletionContributor extends CompletionContributor {
         CompletionProvider<CompletionParameters> provider = new CangjieCompletionProvider();
         Editor editor = parameters.getEditor();
         if (!(EditorEventManagerBase.forEditor(editor) instanceof CangjieEditorEventManager)) {
+            CangjieLspBuildTrace.forProject(editor.getProject()).ifPresent(trace -> trace.noEditorManager(editor));
             return;
         }
         provider.addCompletionVariants(parameters, new ProcessingContext(), result);
