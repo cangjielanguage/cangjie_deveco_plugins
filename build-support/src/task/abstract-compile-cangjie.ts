@@ -67,6 +67,7 @@ import {
   STD_DEMAND_ALL_LIBS,
   STD_DEPEND_LIBS_MAP_50,
   STD_REQUIRES,
+  isStdlibMacroPackage,
   TPC_DEPEND_LIBS
 } from '../constants/constants';
 import {CangjieHapDependency} from '../module/cangjie-hap-dependency';
@@ -75,6 +76,13 @@ import {CjpmCommandBuilder} from '../utils/cjpm-command-builder';
 import {configOhModulesEnv} from '../utils/env-util';
 import {getCangjieOptimizationConfig, getDefaultProfdataFile, getProjectOption} from '../utils/read-config';
 import {getHomedir} from '../utils/homedir';
+
+interface ScanCacheEntry {
+  cjoPath: string;
+  mtimeMs: number;
+  size: number;
+  directStdPackages: string[];
+}
 
 /**
  * compile cangjie task
@@ -93,6 +101,10 @@ export class AbstractCompileCangjie extends BaseCangjieTask {
 
   private diffSoMap: Map<string, string[]> = new Map();
   private mockSoMap: Map<string, string[]> = new Map();
+  private readonly directStdPackagesCache = new Map<string, Set<string> | undefined>();
+  private scanCache: Map<string, ScanCacheEntry> | undefined;
+  private addStdDependsTotalMs = 0;
+  private addStdDependsCount = 0;
 
   constructor(taskService: TargetTaskService, taskDetails: TaskDetails) {
     super(taskService, taskDetails);
@@ -602,6 +614,8 @@ export class AbstractCompileCangjie extends BaseCangjieTask {
 
   private generateDepList(cangjiePathImpl: CangjiePathImpl, sourceDependFiles: Map<string, string[]>,
     binDependFiles: Map<string, string>, stdDependFiles: Set<string>, rootTomlNames: Set<string>): void {
+    this.addStdDependsTotalMs = 0;
+    this.addStdDependsCount = 0;
     const cjpmHistoryPath = cangjiePathImpl.getIntermediatesCjpmHistory();
     if (!fs.existsSync(cjpmHistoryPath)) {
       this.accLogger.printErrorExit('NOT_FOUND_CJPM_HISTORY_FILE', [cjpmHistoryPath]);
@@ -625,8 +639,8 @@ export class AbstractCompileCangjie extends BaseCangjieTask {
       }
     });
     const collectedSrcDepends = new Map<string, any>();
-    rootPackages.forEach(item => this.collectSrcDependencies(allPackageMap, collectedSrcDepends,
-      stdDependFiles));
+    rootPackages.forEach(item => this.collectSrcDependencies(cangjiePathImpl, allPackageMap,
+      collectedSrcDepends, stdDependFiles));
     const crossBinDeps = historyJsonData.crossBinDeps;
     collectedSrcDepends.forEach((rootNode: any, fullName: string) => {
       const hasRootPkgName = Object.prototype.hasOwnProperty.call(rootNode, 'rootPackageName');
@@ -642,6 +656,9 @@ export class AbstractCompileCangjie extends BaseCangjieTask {
       this.collectDepList(binDependFiles, stdDependFiles, rootNode.requires as Array<string>,
         crossBinDeps[rootPackageName]['package-requires']);
     });
+    if (this.addStdDependsCount > 0) {
+      this.accLogger.debug(`[addStdDepends] total ${this.addStdDependsTotalMs.toFixed(2)}ms`);
+    }
   }
 
   private collectDepList(binDepends: Map<string, string>, stdDepends: Set<string>, requireList: Array<string>,
@@ -673,7 +690,8 @@ export class AbstractCompileCangjie extends BaseCangjieTask {
         (Object.prototype.hasOwnProperty.call(itemData, 'isMacroPackage') && itemData.isMacroPackage === true)) {
         return;
       }
-      this.addStdDepends(itemData, stdDepends);
+      this.addStdDepends(itemData, stdDepends,
+        () => this.getDirectStdPackages(item, () => this.getBinaryCjoPath(itemData, item)));
       if (!Object.prototype.hasOwnProperty.call(itemData, 'requires')) {
         return;
       }
@@ -681,14 +699,18 @@ export class AbstractCompileCangjie extends BaseCangjieTask {
     });
   }
 
-  private collectSrcDependencies(allPackageMap: Map<string, any>, collectedSrcDepends: Map<string, any>,
-    stdDepends: Set<string>): void {
+  private collectSrcDependencies(cangjiePathImpl: CangjiePathImpl, allPackageMap: Map<string, any>,
+    collectedSrcDepends: Map<string, any>, stdDepends: Set<string>): void {
+    const buildDir = cangjiePathImpl.getIntermediatesCjBuildRelease();
     for (const [, curr] of allPackageMap) {
       if (collectedSrcDepends.has(curr.fullName) || curr.isMacroPackage === true) {
         continue;
       }
       collectedSrcDepends.set(curr.fullName, curr);
-      this.addStdDepends(curr, stdDepends);
+      const fullName: string = curr.fullName;
+      const rootPackageName = typeof curr.rootPackageName === 'string' ? curr.rootPackageName : undefined;
+      this.addStdDepends(curr, stdDepends,
+        () => this.getDirectStdPackages(fullName, () => this.findModuleCjo(buildDir, fullName, rootPackageName)));
     }
   }
 
@@ -779,7 +801,19 @@ export class AbstractCompileCangjie extends BaseCangjieTask {
     }
   }
 
-  private addStdDepends(itemData: any, stdDepends: Set<string>): void {
+  private addStdDepends(itemData: any, stdDepends: Set<string>,
+    getDirectStdPackages?: () => Set<string> | undefined): void {
+    const start = process.hrtime.bigint();
+    try {
+      this.doAddStdDepends(itemData, stdDepends, getDirectStdPackages);
+    } finally {
+      this.addStdDependsTotalMs += Number(process.hrtime.bigint() - start) / 1e6;
+      this.addStdDependsCount++;
+    }
+  }
+
+  private doAddStdDepends(itemData: any, stdDepends: Set<string>,
+    getDirectStdPackages?: () => Set<string> | undefined): void {
     if (!Object.prototype.hasOwnProperty.call(itemData, STD_REQUIRES)) {
       return;
     }
@@ -787,14 +821,290 @@ export class AbstractCompileCangjie extends BaseCangjieTask {
     if (!Array.isArray(stdRequires) || stdRequires.length === 0) {
       return;
     }
+
+    // Standard library macro packages are not recorded with isMacroPackage in .cjpm-history,
+    // so they are recognized by the whitelist generated from cjc --scan-dependency.
+    const depMap = new Map<string, string[]>();
     stdRequires.forEach(depItem => {
       if (depItem === undefined || typeof depItem !== 'object') {
         return;
       }
       Object.keys(depItem).forEach((key) => {
-        stdDepends.add(key);
+        const deps = depItem[key];
+        depMap.set(key, Array.isArray(deps) ? deps.filter((dep): dep is string => typeof dep === 'string') : []);
       });
     });
+
+    // When the closure contains a macro package, only scan the module cjo to get its direct
+    // std dependencies. This keeps libraries that the module imports directly and only drops
+    // the macro package's own dependency subtree.
+    if (this.hasMacroPackage(depMap) && getDirectStdPackages !== undefined) {
+      const directStdPackages = getDirectStdPackages();
+      if (directStdPackages !== undefined) {
+        this.addStdDependsFromDirect(depMap, directStdPackages, stdDepends);
+        return;
+      }
+    }
+
+    // Fallback when the module cjo cannot be scanned: exclude the whole macro package subtree.
+    // The exclusion is local to this std-requires closure: stdDepends is shared by all
+    // resolved packages, so a library also required by a normal package is still added
+    // by that package's own call and remains in the final set.
+    const excluded = new Set<string>();
+    const stack: string[] = [];
+    depMap.forEach((deps, key) => {
+      if (isStdlibMacroPackage(key)) {
+        stack.push(key);
+      }
+      deps.forEach((dep) => {
+        if (isStdlibMacroPackage(dep)) {
+          stack.push(dep);
+        }
+      });
+    });
+    while (stack.length > 0) {
+      const pkg = stack.pop();
+      if (pkg === undefined || excluded.has(pkg)) {
+        continue;
+      }
+      excluded.add(pkg);
+      (depMap.get(pkg) ?? []).forEach((dep) => {
+        if (!excluded.has(dep)) {
+          stack.push(dep);
+        }
+      });
+    }
+
+    depMap.forEach((deps, key) => {
+      if (!excluded.has(key)) {
+        stdDepends.add(key);
+      }
+    });
+  }
+
+  private hasMacroPackage(depMap: Map<string, string[]>): boolean {
+    for (const [key, deps] of depMap) {
+      if (isStdlibMacroPackage(key)) {
+        return true;
+      }
+      if (deps.some((dep) => isStdlibMacroPackage(dep))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private addStdDependsFromDirect(depMap: Map<string, string[]>, directStdPackages: Set<string>,
+    stdDepends: Set<string>): void {
+    const visited = new Set<string>();
+    const stack = [...directStdPackages];
+    while (stack.length > 0) {
+      const pkg = stack.pop();
+      if (pkg === undefined || visited.has(pkg)) {
+        continue;
+      }
+
+      // Do not continue analyzing the standard libraries that a macro package depends on.
+      if (isStdlibMacroPackage(pkg)) {
+        continue;
+      }
+      visited.add(pkg);
+      stdDepends.add(pkg);
+      (depMap.get(pkg) ?? []).forEach((dep) => {
+        if (!visited.has(dep)) {
+          stack.push(dep);
+        }
+      });
+    }
+  }
+
+  private getDirectStdPackages(packageName: string,
+    cjoPathProvider: () => string | undefined): Set<string> | undefined {
+    if (this.directStdPackagesCache.has(packageName)) {
+      return this.directStdPackagesCache.get(packageName);
+    }
+    const cjoPath = cjoPathProvider();
+    if (cjoPath === undefined) {
+      this.directStdPackagesCache.set(packageName, undefined);
+      return undefined;
+    }
+    const cached = this.getCachedScanResult(packageName, cjoPath);
+    if (cached !== undefined) {
+      this.directStdPackagesCache.set(packageName, cached);
+      return cached;
+    }
+    const directStdPackages = this.scanCjoDirectStdPackages(cjoPath);
+    this.directStdPackagesCache.set(packageName, directStdPackages);
+    if (directStdPackages !== undefined) {
+      this.updateScanCache(packageName, cjoPath, directStdPackages);
+    }
+    return directStdPackages;
+  }
+
+  private getBinaryCjoPath(itemData: any, packageName: string): string | undefined {
+    if (typeof itemData.libPath !== 'string') {
+      return undefined;
+    }
+    const cjoPath = path.join(itemData.libPath, `${packageName}.cjo`);
+    return fs.existsSync(cjoPath) ? cjoPath : undefined;
+  }
+
+  private scanCjoDirectStdPackages(cjoPath: string): Set<string> | undefined {
+    if (this.sdkCangjieComponent === undefined) {
+      return undefined;
+    }
+    const sdk = this.sdkCangjieComponent;
+    const cjcBin = path.join(sdk.cjcPath, isWindows() ? 'cjc.exe' : 'cjc');
+    if (!fs.existsSync(cjcBin)) {
+      return undefined;
+    }
+    const env: NodeJS.ProcessEnv = {...process.env};
+    const pathKey = isWindows() ? 'Path' : 'PATH';
+    env[pathKey] = [sdk.cjcPath, sdk.runtimeLibPath, sdk.toolsLib, env[pathKey] ?? ''].join(path.delimiter);
+    env.CANGJIE_HOME = sdk.buildToolsPath;
+    for (const key of ['LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH']) {
+      env[key] = [sdk.runtimeLibPath, sdk.toolsLib, env[key] ?? ''].join(path.delimiter);
+    }
+    const result = spawnSync(cjcBin, ['--scan-dependency', cjoPath], {
+      env, encoding: 'utf-8', windowsHide: true, timeout: 30000, maxBuffer: 16 * 1024 * 1024,
+    });
+    if (result.error !== undefined || result.status !== 0 || !result.stdout) {
+      return undefined;
+    }
+    try {
+      const scanResult = JSON.parse(result.stdout.trim());
+      if (!Array.isArray(scanResult.dependencies)) {
+        return undefined;
+      }
+      const directStdPackages = new Set<string>();
+      scanResult.dependencies.forEach((dep: any) => {
+        if (dep?.isStd === true && typeof dep.package === 'string') {
+          directStdPackages.add(dep.package);
+        }
+      });
+      return directStdPackages;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private getScanCachePath(): string {
+    return path.join(this.projectModel.getProjectDir(), '.idea', '.deveco', 'cangjie', 'cj-scan-cache.json');
+  }
+
+  private loadScanCache(): Map<string, ScanCacheEntry> {
+    if (this.scanCache !== undefined) {
+      return this.scanCache;
+    }
+    this.scanCache = new Map<string, ScanCacheEntry>();
+    try {
+      const cachePath = this.getScanCachePath();
+      if (!fs.existsSync(cachePath)) {
+        return this.scanCache;
+      }
+      const cacheData = JSON.parse(fs.readFileSync(cachePath, 'utf-8'));
+      if (cacheData?.entries === undefined || typeof cacheData.entries !== 'object') {
+        return this.scanCache;
+      }
+      Object.entries(cacheData.entries).forEach(([key, value]) => {
+        const entry = value as ScanCacheEntry;
+        if (entry !== undefined && typeof entry.cjoPath === 'string' && Array.isArray(entry.directStdPackages)) {
+          this.scanCache?.set(key, entry);
+        }
+      });
+    } catch {
+      this.scanCache = new Map<string, ScanCacheEntry>();
+    }
+    return this.scanCache;
+  }
+
+  private getCachedScanResult(packageName: string, cjoPath: string): Set<string> | undefined {
+    const entry = this.loadScanCache().get(packageName);
+    if (entry === undefined || entry.cjoPath !== cjoPath) {
+      return undefined;
+    }
+    try {
+      const stat = fs.statSync(cjoPath);
+      if (entry.mtimeMs !== stat.mtimeMs || entry.size !== stat.size) {
+        return undefined;
+      }
+    } catch {
+      return undefined;
+    }
+    return new Set(entry.directStdPackages);
+  }
+
+  private updateScanCache(packageName: string, cjoPath: string, directStdPackages: Set<string>): void {
+    try {
+      const stat = fs.statSync(cjoPath);
+      const cache = this.loadScanCache();
+      cache.set(packageName, {
+        cjoPath,
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        directStdPackages: [...directStdPackages],
+      });
+      const cachePath = this.getScanCachePath();
+      fs.mkdirSync(path.dirname(cachePath), {recursive: true});
+      fs.writeFileSync(cachePath, JSON.stringify({version: 1, entries: Object.fromEntries(cache)}, null, 2));
+    } catch {
+      // The cache is best-effort; a failed write must not break the build.
+    }
+  }
+
+  private findModuleCjo(buildDir: string, fullName: string, rootPackageName?: string): string | undefined {
+    if (!fs.existsSync(buildDir)) {
+      return undefined;
+    }
+
+    // fullName is "module.package" (for example ohos_app_cangjie_entry.aa) and the
+    // cjo file is named after the complete fullName under the root package directory.
+    const cjoName = `${fullName}.cjo`;
+    const exactCandidates: string[] = [];
+    if (rootPackageName !== undefined) {
+      exactCandidates.push(path.join(buildDir, rootPackageName, cjoName));
+    }
+    exactCandidates.push(path.join(buildDir, 'bin', cjoName), path.join(buildDir, cjoName));
+    for (const candidate of exactCandidates) {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    }
+
+    // Fallback: the same package name may exist under several module directories.
+    return this.findFallbackCjo(buildDir, cjoName, rootPackageName);
+  }
+
+  private findFallbackCjo(buildDir: string, cjoName: string, rootPackageName?: string): string | undefined {
+    let fallback: string | undefined;
+    const stack = [buildDir];
+    while (stack.length > 0) {
+      const dir = stack.pop();
+      if (dir === undefined) {
+        continue;
+      }
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(dir, {withFileTypes: true});
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        const entryPath = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          stack.push(entryPath);
+          continue;
+        }
+        if (!entry.isFile() || entry.name !== cjoName) {
+          continue;
+        }
+        if (rootPackageName !== undefined && path.basename(dir) === rootPackageName) {
+          return entryPath;
+        }
+        fallback = fallback ?? entryPath;
+      }
+    }
+    return fallback;
   }
 
   private addDependCppLibs(binDependFiles: Map<string, string>): void {
