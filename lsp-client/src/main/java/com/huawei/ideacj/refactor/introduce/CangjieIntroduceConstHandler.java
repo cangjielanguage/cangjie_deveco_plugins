@@ -12,6 +12,7 @@ import com.huawei.ideacj.edit.CangjieEditorEventManager;
 import com.huawei.ideacj.refactor.RefactorBaseHandler;
 import com.huawei.ideacj.refactor.extract.CangjieCodeBlock;
 
+import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -90,11 +91,14 @@ public class CangjieIntroduceConstHandler extends RefactorBaseHandler {
             return;
         }
         Object object = command.getArguments().get(0);
-        if (!(object instanceof JsonObject newProperty)) {
+        if (object == null) {
             return;
         }
+        JsonObject newProperty = object instanceof JsonObject jsonObject ? jsonObject
+                : JsonParser.parseString(object.toString()).getAsJsonObject();
         newProperty.add("extraOptions", newName);
-        command.setArguments(new ArrayList<>(List.of(newProperty)));
+        Map<?, ?> finalMap = new Gson().fromJson(newProperty, Map.class);
+        command.setArguments(new ArrayList<>(List.of(finalMap)));
         manager.executeCommands4Refactor(Collections.singletonList(command));
     }
 
