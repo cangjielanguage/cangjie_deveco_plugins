@@ -114,7 +114,7 @@ public final class CangjieOverrideMethodHandler implements LanguageCodeInsightAc
                 pos, inheritableElement instanceof CjExtendDefinition);
         RequestManager requestManager = eventManager.getRequestManager();
 
-        List<OverridableMethods> overrideMethods = request(requestManager, params);
+        List<OverridableMethods> overrideMethods = request(project, requestManager, params);
         List<CangjieChooserElementNode> memberList = convertOverridableMethods2ChooserList(overrideMethods);
 
         // 4. dialog overrideable methods
@@ -144,7 +144,8 @@ public final class CangjieOverrideMethodHandler implements LanguageCodeInsightAc
         });
     }
 
-    private List<OverridableMethods> request(RequestManager requestManager, OverrideMethodsParams params) {
+    private List<OverridableMethods> request(@NotNull Project project, RequestManager requestManager,
+                                            OverrideMethodsParams params) {
         List<OverridableMethods> overrideMethods = null;
 
         if (requestManager instanceof ExtendRequestManager extendRequestManager) {
@@ -159,7 +160,7 @@ public final class CangjieOverrideMethodHandler implements LanguageCodeInsightAc
             } catch (JsonRpcException e) {
                 extendRequestManager.getWrapper().crashed(e);
                 TraceUtils.trace(TraceUtils.Action.LSP_CRASH);
-                CrashLogPackager.packageLogFiles();
+                CrashLogPackager.packageLogFiles(project);
             }
         }
 

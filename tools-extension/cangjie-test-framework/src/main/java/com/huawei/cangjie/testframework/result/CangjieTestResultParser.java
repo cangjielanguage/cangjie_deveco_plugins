@@ -78,6 +78,8 @@ public class CangjieTestResultParser extends CallBackReceiver {
      */
     private static final int MAX_BUFFER_MEMORY = 64 * 1024 * 8;
 
+    private static final int MAX_REPORT_SIZE = 64 * 1024 * 1024;
+
     private final String testRunName;
 
     private final Collection<TestRunnerListener> testRunnerListeners;
@@ -134,22 +136,9 @@ public class CangjieTestResultParser extends CallBackReceiver {
         if (stream == null) {
             return;
         }
-        String streamIn = stream;
-        if (streamIn.length() > MAX_BUFFER_MEMORY) {
-            streamIn = streamIn.substring(0, MAX_BUFFER_MEMORY);
-        }
-
-        // 处理数据流截断的场景
-        streamIn = lastStream + streamIn;
-        String[] lines = streamIn.split(SEPARATOR);
-
-        int length = lines.length;
-        if (length > 1 && !streamIn.endsWith(SEPARATOR)) {
-            lastStream = lines[length - 1];
-            length = length - 1;
-        } else {
-            lastStream = StringUtils.EMPTY;
-        }
+        String[] lines = (lastStream + stream).split(SEPARATOR, -1);
+        int length = lines.length - 1;
+        lastStream = lines[length].length() <= MAX_BUFFER_MEMORY ? lines[length] : "";
         for (int index = 0; index < length; index++) {
             String line = lines[index];
             if (nextXmlReportContentLength == 0) {
@@ -158,16 +147,19 @@ public class CangjieTestResultParser extends CallBackReceiver {
             }
             if (StringUtils.isNotBlank(outputReportXmlPath) && Paths.get(outputReportXmlPath).toFile().exists()) {
                 try {
-                    String reportXmlContent = Files.readString(Paths.get(outputReportXmlPath));
-                    parse(reportXmlContent);
+                    Path report = Paths.get(outputReportXmlPath);
                     outputReportXmlPath = StringUtils.EMPTY;
-                    isUseParseXmlFile = true;
+                    if (Files.size(report) <= MAX_REPORT_SIZE) {
+                        isUseParseXmlFile = pareXml(Files.readString(report));
+                    }
                 } catch (Exception e) {
                     LOG.warn("Failed to read the unittest xml file.");
                 }
             }
             while (index < length && !lines[index].startsWith(EXECUTE_CLASS_END)) {
-                sb.append(lines[index]).append(SEPARATOR);
+                if (!isUseParseXmlFile && sb.length() + (long) lines[index].length() < MAX_REPORT_SIZE) {
+                    sb.append(lines[index]).append(SEPARATOR);
+                }
                 index++;
             }
             int lastIndex = index == length ? index - 1 : index;
@@ -221,6 +213,9 @@ public class CangjieTestResultParser extends CallBackReceiver {
                 cangjieTestListener.setPackageName(packageName);
             }
         } else if (resultInput.startsWith(Constant.EXECUTE_CLASS_START)) {
+            sb.setLength(0);
+            isUseParseXmlFile = false;
+            outputReportXmlPath = "";
             if (tedtStartTime == 0) {
                 tedtStartTime = System.currentTimeMillis();
             }
@@ -255,7 +250,12 @@ public class CangjieTestResultParser extends CallBackReceiver {
             if (StringUtils.isEmpty(length)) {
                 return;
             }
-            nextXmlReportContentLength = Integer.parseInt(length);
+            try {
+                nextXmlReportContentLength = Math.max(0, Integer.parseInt(length.trim()));
+            } catch (NumberFormatException e) {
+                LOG.warn("Invalid XML length");
+                nextXmlReportContentLength = 0;
+            }
         } else if (resultInput.startsWith(Constant.GENERATE_COVERAGE)) {
             coveragePathInDevice = StringUtil.unquoteString(
                     resultInput.substring(Constant.GENERATE_COVERAGE.length()));
@@ -285,7 +285,8 @@ public class CangjieTestResultParser extends CallBackReceiver {
                 }
             }
             long currentTime = System.currentTimeMillis();
-            long duration = currentTime - suiteStartTime;
+            long duration = tedtStartTime == 0 ? 0 : currentTime - tedtStartTime;
+            tedtStartTime = 0;
             for (TestRunnerListener listener : testRunnerListeners) {
                 listener.testRunEnded(duration, new HashMap<>());
             }
@@ -294,8 +295,13 @@ public class CangjieTestResultParser extends CallBackReceiver {
         }
     }
 
+    private boolean isDeviceOutput(String path, String childPattern) {
+        return appInfo != null && CangjieDeviceOutputGuard.isDeviceOutputPath(appInfo.getBundleName(), path,
+                childPattern);
+    }
+
     private void moveTestReports(String testReportsPath) {
-        if (StringUtils.isEmpty(testReportsPath)) {
+        if (!isDeviceOutput(testReportsPath, "tests/test-[\\p{L}\\p{N}_.-]+\\.xml")) {
             LOG.warn("No test report path found in device");
             return;
         }
@@ -319,10 +325,10 @@ public class CangjieTestResultParser extends CallBackReceiver {
             String recvResult = device.getClient().sendSyncCommand(recvCommand, 0);
             LOG.info(String.format(Locale.ENGLISH, "recvResult: %s", recvResult));
             // remove test reports in device
-            String rmCommand = String.format(Locale.ENGLISH, "shell rm -r %s", testReportsPath);
-            String rmResult = device.getClient().sendSyncCommand(rmCommand, 0);
-            outputReportXmlPath = outputReportPath.resolve(Paths.get(testReportsPath).getFileName()).toString();
-            LOG.info(String.format(Locale.ENGLISH, "rmResult: %s", rmResult));
+            // Report retention is owned by the test runner on the device.
+            if (CangjieDeviceOutputGuard.isTransferFinished(recvResult)) {
+                outputReportXmlPath = outputReportPath.resolve(Paths.get(testReportsPath).getFileName()).toString();
+            }
         } catch (TimeoutException e) {
             LOG.warn("recv test reports time out.");
         }
@@ -359,26 +365,25 @@ public class CangjieTestResultParser extends CallBackReceiver {
     private void generateOhosTestCoverage(Path testPath, OhosModuleModel module) {
         Path buildCoverageOutputPath = Path.of(testPath.toString(), Constant.BUILD_GCNO_OUTPUT_DIR);
         Path testCoverageOutputPath = Path.of(testPath.toString(), Constant.TEST_GCNO_OUTPUT_DIR);
-        if (StringUtils.isEmpty(coveragePathInDevice)) {
+        if (!isDeviceOutput(coveragePathInDevice, "cov/")) {
             LOG.warn("No coverage device path found in coverage");
             return;
         }
         String gcdaPathInDevice = coveragePathInDevice + testPath.toString().replaceAll("\\\\", "/");
-        String recvCommand = String.format(Locale.ENGLISH, "file recv %s %s", gcdaPathInDevice,
-                testCoverageOutputPath.toAbsolutePath().normalize());
+        // the data is staged in an isolated directory of this run and only *.gcda / *.gcno are imported,
+        // so no project file is overwritten and a failed transfer keeps what it received
+        Path stagingParent = Path.of(module.getModulePath(), Constant.TEST_OUTPUT_DIR);
         try {
-            // copy hdc coverage to ide path
-            String recvResult = device.getClient().sendSyncCommand(recvCommand, 0);
-            LOG.info(String.format(Locale.ENGLISH, "recvResult: %s", recvResult));
-            // recv copy gcda dir, so add cangjie dir
-            Path realGcdaPath = Path.of(testPath.toString(), Constant.TEST_GCNO_OUTPUT_DIR, Constant.CANGJIE);
-            if (realGcdaPath.toFile().exists()) {
-                FileUtils.copyDirectory(realGcdaPath.toFile(), testCoverageOutputPath.toFile());
-                FileUtils.deleteDirectory(realGcdaPath.toFile());
+            CangjieDeviceOutputGuard.CoveragePaths coveragePaths = new CangjieDeviceOutputGuard.CoveragePaths(
+                    testPath, testCoverageOutputPath, buildCoverageOutputPath, stagingParent);
+            boolean isImported = CangjieDeviceOutputGuard.receiveAndImportCoverage(gcdaPathInDevice, coveragePaths,
+                    (devicePath, localDirectory) -> device.getClient().sendSyncCommand(
+                            String.format(Locale.ENGLISH, "file recv %s %s", devicePath,
+                                    localDirectory.toAbsolutePath().normalize()), 0));
+            if (!isImported) {
+                LOG.warn("recv gcda folder failed, the received data is kept in " + stagingParent + ".");
+                return;
             }
-            // copy gcno and gcda to execute path
-            FileUtils.copyDirectory(testCoverageOutputPath.toFile(), testPath.toFile());
-            FileUtils.copyDirectory(buildCoverageOutputPath.toFile(), testPath.toFile());
             generateCoverage(testPath, module, buildCoverageOutputPath, testCoverageOutputPath);
         } catch (IOException exception) {
             LOG.warn("Failed to copy gcno and gcda folder.");
@@ -392,10 +397,12 @@ public class CangjieTestResultParser extends CallBackReceiver {
         Path testCoverageOutputPath = Path.of(testPath.toString(), Constant.TEST_GCNO_OUTPUT_DIR);
         try {
             // copy gcda
-            TestUtil.copyFile(testPath, testCoverageOutputPath, ".gcda", true);
-            // copy gcno and gcda to execute path
-            FileUtils.copyDirectory(testCoverageOutputPath.toFile(), testPath.toFile());
-            FileUtils.copyDirectory(buildCoverageOutputPath.toFile(), testPath.toFile());
+            TestUtil.copyFile(testPath, testCoverageOutputPath, CangjieDeviceOutputGuard.GCDA_SUFFIX, true);
+            // import only the expected coverage files, a whole directory merge could overwrite project files
+            CangjieDeviceOutputGuard.copyCoverageFiles(testCoverageOutputPath, testPath,
+                    CangjieDeviceOutputGuard.GCDA_SUFFIX);
+            CangjieDeviceOutputGuard.copyCoverageFiles(buildCoverageOutputPath, testPath,
+                    CangjieDeviceOutputGuard.GCNO_SUFFIX);
             generateCoverage(testPath, module, buildCoverageOutputPath, testCoverageOutputPath);
         } catch (IOException exception) {
             LOG.warn("Failed to copy gcno and gcda folder.");

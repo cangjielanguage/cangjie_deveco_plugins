@@ -258,7 +258,7 @@ public class CangjieGotoDeclaration extends GotoDeclarationHandlerBase {
             LOG.warn("Get declaration error");
             eventManager.wrapper.crashed(e);
             TraceUtils.trace(TraceUtils.Action.LSP_CRASH);
-            CrashLogPackager.packageLogFiles();
+            CrashLogPackager.packageLogFiles(eventManager.wrapper.getProject());
         }
         return Optional.empty();
     }
@@ -316,7 +316,7 @@ public class CangjieGotoDeclaration extends GotoDeclarationHandlerBase {
             LOG.warn("Get definition error");
             eventManager.wrapper.crashed(e);
             TraceUtils.trace(TraceUtils.Action.LSP_CRASH);
-            CrashLogPackager.packageLogFiles();
+            CrashLogPackager.packageLogFiles(eventManager.wrapper.getProject());
         }
         return Optional.empty();
     }

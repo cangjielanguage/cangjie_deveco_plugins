@@ -18,6 +18,9 @@ dependencies {
     compileOnly project(':lsp-client')
     compileOnly devEcoJars
     testCompileOnly devEcoJars
+    testImplementation 'org.junit.jupiter:junit-jupiter-api:5.11.4'
+    testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
     compileOnly 'com.alibaba.fastjson2:fastjson2:2.0.57'
     compileOnly 'org.projectlombok:lombok:1.18.38'
     annotationProcessor 'org.projectlombok:lombok:1.18.38'

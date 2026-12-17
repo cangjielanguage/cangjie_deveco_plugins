@@ -192,7 +192,7 @@ public class CangjieCallerHierarchyTreeStructure extends HierarchyTreeStructure 
         } catch (JsonRpcException | ExecutionException | InterruptedException e) {
             eventManager.wrapper.crashed(e);
             TraceUtils.trace(TraceUtils.Action.LSP_CRASH);
-            CrashLogPackager.packageLogFiles();
+            CrashLogPackager.packageLogFiles(eventManager.wrapper.getProject());
         }
         return callHierarchyIncomingCallList == null ? Collections.emptyList() : callHierarchyIncomingCallList;
     }

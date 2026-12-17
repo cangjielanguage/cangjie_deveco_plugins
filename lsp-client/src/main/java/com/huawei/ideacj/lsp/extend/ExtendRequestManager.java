@@ -147,7 +147,7 @@ public class ExtendRequestManager extends DefaultRequestManager {
                     if (this.getWrapper().getCrashCount() > 5) {
                         TraceUtils.trace(TraceUtils.Action.LSP_CRASH);
                     }
-                    CrashLogPackager.packageLogFiles();
+                    CrashLogPackager.packageLogFiles(this.getWrapper().getProject());
                 });
                 return false;
             }

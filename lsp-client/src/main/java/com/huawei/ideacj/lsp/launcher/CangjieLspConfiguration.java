@@ -20,7 +20,6 @@ import com.huawei.ideacj.lsp.listener.CangjieFileListenerRegisterSingleton;
 import com.huawei.ideacj.lsp.listener.CangjieLookupListener;
 import com.huawei.ideacj.lsp.listener.CangjieStartServerListener;
 import com.huawei.ideacj.lsp.utils.CangjieBundle;
-import com.huawei.ideacj.lsp.utils.CrashLogPackager;
 import com.huawei.ideacj.lsp.utils.LspConfigUtils;
 import com.huawei.ideacj.notification.NotificationUtil;
 
@@ -29,7 +28,6 @@ import com.google.gson.GsonBuilder;
 import com.intellij.codeInsight.lookup.Lookup;
 import com.intellij.codeInsight.lookup.LookupManagerListener;
 import com.intellij.notification.NotificationType;
-import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.command.CommandListener;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.EditorFactory;
@@ -147,9 +145,8 @@ public class CangjieLspConfiguration {
             if (projectDir != null) {
                 DocumentEventManager.removeUri(projectDir.getUrl(), true);
             }
-            CrashLogPackager.configCrashLogPackager(PathManager.getLogPath(),
-                    Paths.get(project.getBasePath(), DOT_IDEA_DIR, DOT_DEVECO_DIR,
-                            CANGJIE_CACHE_DIR, LOG_DIR).toString());
+            // The crash log packager reads the lsp log of the project that crashed on every call and
+            // writes the archive below the IDE log directory on its own; the IDE global log is never read.
             initServerDefinition(project, serverPath, isInSdk);
             CangjieCommandListener listener = new CangjieCommandListener(project);
             EditorEventMulticaster eventMulticaster = EditorFactory.getInstance().getEventMulticaster();
