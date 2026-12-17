@@ -65,16 +65,20 @@ public class CangjiePluginLocalTerminalCustomizer extends LocalTerminalCustomize
                 LOGGER.warn("Can't get projectModel.");
                 return super.customizeCommandAndEnvironment(project, workingDirectory, command, envs);
             }
-            Map<String, String> projectEnvs = CangjieEnvUtils.getProjectEnvs(project);
-            if (projectEnvs != null) {
-                envs.putAll(projectEnvs);
+            if (projectModel.getModuleModelList() == null || projectModel.getModuleModelList().stream()
+                .noneMatch(module -> com.huawei.cangjie.projectmgmt.utils.FileUtils.isCangjieModule(module))) {
+                return super.customizeCommandAndEnvironment(project, workingDirectory, command, envs);
             }
+            // SDK and build variables are applied as before; a dependency-derived key never replaces a variable
+            // the terminal already holds (host, IDE or user configured), see CangjieEnvUtils#mergeProjectEnvs.
+            CangjieEnvUtils.mergeProjectEnvs(project, envs);
             String originPath = envs.get(path);
             String cjEnvPath = SdkUtils.getSdkEnvPath(projectModel);
-            if (StringUtils.isEmpty(originPath)) {
-                envs.put(path, cjEnvPath);
-            } else {
-                envs.put(path, originPath + separator + cjEnvPath);
+            if (StringUtils.isNotBlank(cjEnvPath)) {
+                String paths = StringUtils.defaultString(originPath) + separator + cjEnvPath;
+                envs.put(path, java.util.Arrays.stream(paths.split(java.util.regex.Pattern.quote(separator)))
+                    .filter(StringUtils::isNotBlank).distinct()
+                    .collect(java.util.stream.Collectors.joining(separator)));
             }
             Optional<String> cangjieCompilerPath = getCangjieCompilerSdkPath(project);
             if (cangjieCompilerPath.isEmpty()) {

@@ -1,3 +1,5 @@
+import com.huawei.cangjie.build.DevEcoBundleDigest
+
 plugins {
     id 'base'
     id 'org.jetbrains.intellij.platform' version '2.16.0' apply false
@@ -30,6 +32,36 @@ abstract class VerifyDevEcoDependencies extends DefaultTask {
                                 matches.collect { new File(baseDir, it).name }.join(', '))
             }
         }
+    }
+}
+
+// Verifies the resolved DevEco bundle archive against the trusted digest configured for its version.
+// It has no outputs, so it is never skipped as up-to-date or restored from the build cache: the
+// archive (including a copy served from the Gradle dependency cache) is hashed on every build
+// that schedules prepareDevEcoDependencies, before anything is unpacked or an extracted copy is
+// reused.
+abstract class VerifyDevEcoBundle extends DefaultTask {
+    @InputFile
+    @PathSensitive(PathSensitivity.NONE)
+    abstract RegularFileProperty getBundleZip()
+
+    @Input
+    abstract Property<String> getBundleVersion()
+
+    @Input
+    abstract Property<String> getConfiguredSha256()
+
+    @TaskAction
+    void verifyBundle() {
+        def version = bundleVersion.get()
+        def archive = bundleZip.get().asFile
+        try {
+            DevEcoBundleDigest.verify(archive, version, configuredSha256.get())
+        } catch (IOException | DevEcoBundleDigest.VerificationException e) {
+            throw new GradleException(e.getMessage(), e)
+        }
+        logger.lifecycle("DevEco dependency bundle {}: SHA-256 verified against the configured trusted digest ({}).",
+                version, archive)
     }
 }
 
@@ -86,9 +118,27 @@ dependencies {
 
 def devEcoDirProvider = layout.buildDirectory.dir(
         devEcoDependencyVersion.map { "deveco/${it}" })
+
+// Trusted SHA-256 of the DevEco bundle. It must come from the invoking environment and belong to
+// devecoDependencyVersion; it is never derived from the archive or fetched from the same OBS bucket.
+def devEcoDependencySha256 = providers.gradleProperty(DevEcoBundleDigest.SHA256_PROPERTY)
+        .orElse(providers.environmentVariable(DevEcoBundleDigest.SHA256_ENVIRONMENT_VARIABLE))
+        .map { it.trim() }
+        .getOrElse('')
+def devEcoBundleZip = layout.file(providers.provider { configurations.devEcoBundle.singleFile })
+
+def verifyDevEcoBundle = tasks.register('verifyDevEcoBundle', VerifyDevEcoBundle) {
+    group = 'verification'
+    description = 'Verifies the SHA-256 of the DevEco dependency bundle before it is unpacked or reused.'
+    bundleZip.set(devEcoBundleZip)
+    bundleVersion.set(devEcoDependencyVersion)
+    configuredSha256.set(devEcoDependencySha256)
+}
+
 def prepareDevEcoDependencies = tasks.register('prepareDevEcoDependencies', Sync) {
     group = 'build setup'
     description = 'Downloads and extracts the versioned DevEco dependency bundle from OBS.'
+    dependsOn verifyDevEcoBundle
     from { zipTree(configurations.devEcoBundle.singleFile) }
     into devEcoDirProvider
     inputs.property('devEcoDependencyVersion', devEcoDependencyVersion)

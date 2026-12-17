@@ -1,0 +1,13 @@
+plugins {
+    id 'java-library'
+}
+
+// Plain-Java self test of the dependency-free digest helper used by the root build script.
+// No test framework is required, so it also runs in offline environments:
+//   gradlew --offline :buildSrc:digestSelfTest
+tasks.register('digestSelfTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs the plain-Java self test of DevEcoBundleDigest.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.huawei.cangjie.build.DevEcoBundleDigestSelfTest'
+}

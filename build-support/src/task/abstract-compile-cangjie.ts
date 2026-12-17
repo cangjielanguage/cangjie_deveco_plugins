@@ -298,12 +298,18 @@ export class AbstractCompileCangjie extends BaseCangjieTask {
     return sdkRoot.trimEnd();
   }
 
-  protected configDependsEnv(cangjiePathImpl: CangjiePathImpl): NodeJS.ProcessEnv {
+  /**
+   * Dependency-derived env of the cangjie compile. {@code reservedEnv} holds the build variables the caller merges
+   * the result into; a dependency key that collides with them in any letter case is dropped so that the build
+   * values (COMPILE_CONDITION, CURRENT_PACKAGE_NAME, ...) always win (DE-SEC-01, DE-R1-01).
+   */
+  protected configDependsEnv(cangjiePathImpl: CangjiePathImpl,
+    reservedEnv?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     const seamlessPath = getSeamlessPath(this.targetService.getTargetData().getApiMeta().compileSdkVersion.version,
       this.projectModel.getProjectDir());
     const env = cangjiePathImpl.getBuildEnvByAbi(seamlessPath);
     env.ABI = cangjiePathImpl.abi;
-    configOhModulesEnv(this.projectModel, env);
+    configOhModulesEnv(this.projectModel, env, reservedEnv);
     return env;
   }
 
@@ -571,7 +577,9 @@ export class AbstractCompileCangjie extends BaseCangjieTask {
         this.customCjpmArguments);
 
       // Configure environment variables when Cangjie dependency exists.
-      const dependsEnv = this.configDependsEnv(cangjiePathImpl);
+      // commonCmdEnv is merged first below and is reserved here as well, so a dependency key can never replace a
+      // build variable of the cjpm process.
+      const dependsEnv = this.configDependsEnv(cangjiePathImpl, commonCmdEnv);
       let isNeedCopyDepend = false;
       if (isNeedExecCompile) {
         const cmdEnv = {...commonCmdEnv, ...dependsEnv};
