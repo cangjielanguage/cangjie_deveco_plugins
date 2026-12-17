@@ -10,9 +10,8 @@ import type {TargetTaskService} from '../../types/hvigor-imports';
 import {FileUtilOhos as FileUtil, OhosLogger} from '../../types/hvigor-imports';
 import {CangjieTaskNames} from './cangjie-task-names';
 import {AbstractCompileCangjie} from './abstract-compile-cangjie';
-import fs from 'fs';
 import path from 'path';
-import {deleteExtensionFiles, readTomlContent, readTomlSrcDir} from '../utils/cangjie-file-util';
+import {readTomlContent, readTomlSrcDir, removeGeneratedFiles} from '../utils/cangjie-file-util';
 import {CangjieCommonPath} from '../common/cangjie-common-path';
 import {CangjieLogger} from '../log/cangjie-logger';
 import {CangjiePathImpl} from '../common/cangjie-path-impl';
@@ -48,9 +47,7 @@ export class CompileCangjieForIdl extends AbstractCompileCangjie {
     // delete d.ts
     const libIdlPath = path.resolve(this.cjSource, readTomlSrcDir(readTomlContent(this.cjpmTomlPath, this.ccfiLogger)),
       'ark_interop_api');
-    if (fs.existsSync(libIdlPath)) {
-      deleteExtensionFiles(libIdlPath, '.d.ts');
-    }
+    removeGeneratedFiles(this.moduleModel.getProjectDir(), libIdlPath, '.d.ts');
 
     // delete cangjie build
     FileUtil.deleteFile(cangjieCommonPath.getIntermediatesCjBuildTarget());

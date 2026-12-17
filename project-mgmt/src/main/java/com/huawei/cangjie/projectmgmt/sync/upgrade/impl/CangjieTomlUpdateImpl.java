@@ -28,19 +28,14 @@ import com.intellij.openapi.diagnostic.Logger;
 
 import org.jetbrains.annotations.NotNull;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.stream.Stream;
 
 /**
  * The type Cangjie toml update.
@@ -160,28 +155,7 @@ public class CangjieTomlUpdateImpl extends CangjieBaseTomlUpdateImpl {
         if (dependencies == null) {
             return;
         }
-        Object removedObj = dependencies.remove(resKey);
-        if (!(removedObj instanceof Map<?, ?> removedMap)) {
-            return;
-        }
-        Object pathObj = ((Map<String, Object>) removedMap).get("path");
-        if (!(pathObj instanceof String path) || path.isBlank()) {
-            return;
-        }
-        Path absPath = getTomlPath(moduleModel).getParent().resolve(path).normalize();
-        if (!Files.isDirectory(absPath)) {
-            return;
-        }
-        try (Stream<Path> paths = Files.walk(absPath)) {
-            paths.sorted(Comparator.reverseOrder()).forEach(filePath -> {
-                try {
-                    Files.delete(filePath);
-                } catch (IOException e) {
-                    LOG.warn("Failed to delete the cj_res file:%s".formatted(filePath));
-                }
-            });
-        } catch (IOException e) {
-            LOG.warn("Failed to delete the cj_res directory.");
-        }
+        // Dependency paths may refer to shared source directories. Only remove the obsolete reference.
+        dependencies.remove(resKey);
     }
 }
