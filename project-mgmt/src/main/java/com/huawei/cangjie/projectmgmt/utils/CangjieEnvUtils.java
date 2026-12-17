@@ -58,6 +58,9 @@ import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * cangjie envs
@@ -67,7 +70,12 @@ import java.util.concurrent.ConcurrentHashMap;
 public class CangjieEnvUtils {
     private static final Logger LOG = Logger.getInstance(CangjieEnvUtils.class);
 
-    private static final Map<Project, Map<String, String>> PROJECT_ENVS_MAP = new ConcurrentHashMap<>();
+    private static final Map<Project, Map<String, String>> PROJECT_ENVS_MAP =
+        java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    /** Dependency-derived keys of {@link #PROJECT_ENVS_MAP}; they never replace a host variable. */
+    private static final Map<Project, Set<String>> PROJECT_DEPENDENCY_ENV_KEYS_MAP =
+        java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 
     private static final String API = "api";
 
@@ -98,14 +106,19 @@ public class CangjieEnvUtils {
             return;
         }
         Map<String, String> dependsEnvMap = new ConcurrentHashMap<>();
-        PROJECT_ENVS_MAP.put(project, dependsEnvMap);
         dependsEnvMap.put("DEVECO_OH_NATIVE_HOME", getNativeDir(projectModel));
         setDefaultEnv(dependsEnvMap, SdkUtils.getSdkPath(projectModel));
         addEnvByExtensions(dependsEnvMap, projectModel);
         addCompileConditionEnv(dependsEnvMap, projectModel);
+        Set<String> sdkEnvKeys = new HashSet<>(dependsEnvMap.keySet());
         configOhpmDependsEnv(project, dependsEnvMap);
         configLocalModulesEnv(projectModel, project, dependsEnvMap);
         configMacEnv(dependsEnvMap);
+        // The map is published only after every source has been merged, so a consumer never sees a partial state.
+        PROJECT_ENVS_MAP.put(project, dependsEnvMap);
+        Set<String> dependencyEnvKeys = new HashSet<>(dependsEnvMap.keySet());
+        dependencyEnvKeys.removeAll(sdkEnvKeys);
+        PROJECT_DEPENDENCY_ENV_KEYS_MAP.put(project, dependencyEnvKeys);
     }
 
     /**
@@ -116,6 +129,28 @@ public class CangjieEnvUtils {
      */
     public static Map<String, String> getProjectEnvs(Project project) {
         return PROJECT_ENVS_MAP.computeIfAbsent(project, k -> new ConcurrentHashMap<>());
+    }
+
+    /**
+     * get the project env keys that were derived from dependency names
+     *
+     * @param project project
+     * @return dependency-derived keys, empty before the project has been synced
+     */
+    public static Set<String> getProjectDependencyEnvKeys(Project project) {
+        return PROJECT_DEPENDENCY_ENV_KEYS_MAP.getOrDefault(project, Collections.emptySet());
+    }
+
+    /**
+     * Applies the project envs to the environment of a child process such as the IDE terminal. SDK and build
+     * variables are set as before; a dependency-derived key never replaces a variable the target already holds,
+     * so host, IDE and user configured terminal variables win (DE-SEC-01, DE-R1-01).
+     *
+     * @param project project
+     * @param target child environment to update
+     */
+    public static void mergeProjectEnvs(Project project, Map<String, String> target) {
+        CangjieEnvKeyPolicy.mergeProjectEnvs(target, getProjectEnvs(project), getProjectDependencyEnvKeys(project));
     }
 
     private static String dependToPlaceHolder(String envName) {
@@ -208,6 +243,10 @@ public class CangjieEnvUtils {
         return false;
     }
 
+    private static boolean isDependencyKey(String key, Map<String, String> env) {
+        return CangjieEnvKeyPolicy.isDependencyKey(key, env, System.getenv().keySet());
+    }
+
     private static void configOhpmDependsEnv(Project project, Map<String, String> dependsEnvMap) {
         String basePath = project.getBasePath();
         if (StringUtils.isEmpty(basePath)) {
@@ -241,7 +280,9 @@ public class CangjieEnvUtils {
             if (!dependFile.exists() && !hasCjBins(dependPath)) {
                 continue;
             }
-            dependsEnvMap.put(dependName, dependPath.toString());
+            if (isDependencyKey(dependName, dependsEnvMap)) {
+                dependsEnvMap.put(dependName, dependPath.toString());
+            }
         }
     }
 
@@ -270,7 +311,7 @@ public class CangjieEnvUtils {
                 continue;
             }
             String envKeyName = dependToPlaceHolder(packageName);
-            if (dependsEnvMap.containsKey(envKeyName)) {
+            if (!isDependencyKey(envKeyName, dependsEnvMap)) {
                 continue;
             }
             dependsEnvMap.put(envKeyName, moduleModel.getModulePath());

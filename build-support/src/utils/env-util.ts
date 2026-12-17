@@ -13,7 +13,25 @@ import {dependToPlaceHolder, formatEnvName} from './common-utils';
 import {cangjieSrcRelatePath} from './cangjie-file-util';
 import {AbiEnum} from '../enums/cangjie-cpu-abi-enum';
 
-export function configOhModulesEnv(projectModel: ProjectModel, env: NodeJS.ProcessEnv): void {
+/**
+ * A dependency name becomes an environment key only when it is a plain identifier, is not a reserved host or SDK
+ * key and does not collide, in any letter case, with a host variable, with a key already assigned in {@code env}
+ * or with a key of {@code reservedEnv} (the build variables the caller merges the dependency env into). Every
+ * dependency source goes through this rule so that host, SDK and build variables are kept (DE-SEC-01, DE-R1-01).
+ */
+export function isDependencyKey(key: string, env: NodeJS.ProcessEnv, reservedEnv?: NodeJS.ProcessEnv): boolean {
+  const upper = key.toUpperCase();
+  const reserved = /^(PATH|HOME|USERPROFILE|SHELL|COMSPEC|PATHEXT|TEMP|TMP|TMPDIR|BASH_ENV|ENV|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|(?:LD|DYLD|DEVECO|NODE|CANGJIE)_.*)$/;
+  const occupied = Object.keys(process.env).concat(Object.keys(env));
+  if (reservedEnv !== undefined) {
+    occupied.push(...Object.keys(reservedEnv));
+  }
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && !reserved.test(upper) &&
+    !occupied.some(name => name.toUpperCase() === upper);
+}
+
+export function configOhModulesEnv(projectModel: ProjectModel, env: NodeJS.ProcessEnv,
+  reservedEnv?: NodeJS.ProcessEnv): void {
   const ohpmPath = path.join(projectModel.getProjectDir(), 'oh_modules', '.ohpm');
   if (!fs.existsSync(ohpmPath)) {
     return;
@@ -37,9 +55,11 @@ export function configOhModulesEnv(projectModel: ProjectModel, env: NodeJS.Proce
     if (!fs.existsSync(path.join(dependPath, cangjieSrcRelatePath())) && !hasLibs(dependPath)) {
       continue;
     }
-    env[dependName] = dependPath;
+    if (isDependencyKey(dependName, env, reservedEnv)) {
+      env[dependName] = dependPath;
+    }
   }
-  configLocalModulesEnv(projectModel, env);
+  configLocalModulesEnv(projectModel, env, reservedEnv);
 }
 
 function hasLibs(dependPath: string): boolean {
@@ -54,7 +74,8 @@ function hasLibs(dependPath: string): boolean {
   return false;
 }
 
-export function configLocalModulesEnv(projectModel: ProjectModel, env: NodeJS.ProcessEnv): void {
+export function configLocalModulesEnv(projectModel: ProjectModel, env: NodeJS.ProcessEnv,
+  reservedEnv?: NodeJS.ProcessEnv): void {
   const allModules = projectModel.getAllModules();
   for (const moduleItem of allModules) {
     if (moduleItem.isHapModule()) {
@@ -67,11 +88,11 @@ export function configLocalModulesEnv(projectModel: ProjectModel, env: NodeJS.Pr
     }
     const json = Json5Reader.getJson5Obj(ohPackageJson5Path);
     const packageName: string | undefined = json?.name;
-    if (packageName === undefined || packageName === '') {
+    if (typeof packageName !== 'string' || packageName === '') {
       continue;
     }
     const packageEnvName = dependToPlaceHolder(packageName);
-    if (Object.prototype.hasOwnProperty.call(env, packageEnvName)) {
+    if (!isDependencyKey(packageEnvName, env, reservedEnv)) {
       continue;
     }
     env[packageEnvName] = moduleItem.getProjectDir();
