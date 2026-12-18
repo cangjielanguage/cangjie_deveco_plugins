@@ -60,6 +60,71 @@ export function createDir(fileDir: string): boolean {
   return false;
 }
 
+// Generated files must be in the module even when src-dir contains symlinks.
+export function checkOutputPath(moduleDir: string, output: string): void {
+  const root = fs.realpathSync(moduleDir);
+  const resolved = resolveRealPath(output);
+  const rel = resolved === undefined ? '' : path.relative(root, resolved);
+  if (resolved === undefined || !rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) ||
+    fs.lstatSync(output, {throwIfNoEntry: false})?.isSymbolicLink()) {
+    throw new Error('Invalid generated output path: ' + output);
+  }
+}
+
+// Resolves the symlinks of the existing part of the target and keeps the missing tail unchanged, so that the
+// boundary can be verified before the parent directory is created. A dangling link cannot be resolved.
+function resolveRealPath(target: string): string | undefined {
+  let current = path.resolve(target);
+  const tail: string[] = [];
+  while (fs.lstatSync(current, {throwIfNoEntry: false}) === undefined) {
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return path.join(current, ...tail);
+    }
+    tail.unshift(path.basename(current));
+    current = parent;
+  }
+  try {
+    return path.join(fs.realpathSync(current), ...tail);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Writes generated `content` to `output`, or removes `output` when there is nothing to generate.
+ * The real path of `output` must belong to `moduleDir` and is verified before any file is written or removed.
+ * @param moduleDir module directory that owns the generated file
+ * @param output absolute path of the generated file
+ * @param content generated content, `undefined` when the file should not exist
+ */
+export function syncGeneratedFile(moduleDir: string, output: string, content: string | undefined): void {
+  checkOutputPath(moduleDir, output);
+  if (content === undefined) {
+    if (fs.existsSync(output)) {
+      fs.unlinkSync(output);
+    }
+    return;
+  }
+  createDir(path.dirname(output));
+  fs.writeFileSync(output, content);
+}
+
+/**
+ * Removes the generated files with `extension` under `dir`. The real path of `dir` must belong to `moduleDir`
+ * and is verified before any file is removed; linked subdirectories and files are never followed.
+ * @param moduleDir module directory that owns the generated files
+ * @param dir directory that only contains generated declarations
+ * @param extension file extension to remove, e.g. '.d.ts'
+ */
+export function removeGeneratedFiles(moduleDir: string, dir: string, extension: string): void {
+  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+    return;
+  }
+  checkOutputPath(moduleDir, dir);
+  deleteExtensionFiles(dir, extension);
+}
+
 export function deleteExtensionFiles(dir: string, extension: string): void {
   const files = fs.readdirSync(dir);
   if (files === null || files === undefined || files.length === 0) {
@@ -68,7 +133,7 @@ export function deleteExtensionFiles(dir: string, extension: string): void {
   files.forEach(file => {
     // 获取文件的完整路径
     const fullPath = path.join(dir, file);
-    const stat = fs.statSync(fullPath);
+    const stat = fs.lstatSync(fullPath);
     if (stat.isDirectory()) {
       deleteExtensionFiles(fullPath, extension);
     } else if (stat.isFile() && file.endsWith(extension)) {
@@ -342,7 +407,9 @@ export async function copySpecifiedFiles(files: string[], srcPath: string, destP
   }
   for (const file of files) {
     const libSo = path.resolve(srcPath, file);
-    if (!fs.existsSync(libSo)) {
+    // A whitelist entry only collects a file below srcPath, never a file from another directory.
+    const rel = path.relative(srcPath, libSo);
+    if (!rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) || !fs.existsSync(libSo)) {
       continue;
     }
     const destFile = path.resolve(destPath, file);

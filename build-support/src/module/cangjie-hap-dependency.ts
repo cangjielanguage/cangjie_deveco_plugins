@@ -160,6 +160,9 @@ export class CangjieHapDependency {
       this._log.printErrorExit('TOML_CONTENT_CONFIG_ERROR',
         [codeContent, `${tomlPath}:${e.errorLine}:${e.errorColumn}`]);
     }
+    if (typeof tomlData?.[PACKAGE]?.[NAME] !== 'string' || !tomlData[PACKAGE][NAME].trim()) {
+      throw new Error('Missing package.name in ' + tomlPath);
+    }
     this.includedModules.push(tomlData[PACKAGE][NAME]);
     this.getDependencies(tomlData, workspacePathUri, excludeFiles);
     this.getPackageRequires(tomlData, workspacePathUri, excludeFiles);
@@ -186,7 +189,9 @@ export class CangjieHapDependency {
     }
     if (Object.prototype.hasOwnProperty.call(cjpmLockData, REQUIRES) &&
       Object.prototype.hasOwnProperty.call(cjpmLockData[REQUIRES], moduleName) &&
-      checkIsValid(cjpmLockData[REQUIRES][moduleName][GIT_COMMIT_ID])) {
+      /^[\p{L}\p{N}_-][\p{L}\p{N}_.-]*$/u.test(moduleName) &&
+      typeof cjpmLockData[REQUIRES][moduleName][GIT_COMMIT_ID] === 'string' &&
+      /^[a-zA-Z0-9_-]+$/.test(cjpmLockData[REQUIRES][moduleName][GIT_COMMIT_ID])) {
       const gitConfigPath = getCjpmConfigPath('git');
       return path.join(gitConfigPath, moduleName, cjpmLockData[REQUIRES][moduleName][GIT_COMMIT_ID]);
     }
@@ -201,6 +206,10 @@ export class CangjieHapDependency {
     const files = fs.readdirSync(folderPath);
     for (const file of files) {
       const filePath = path.join(folderPath, file);
+      // A linked entry is never followed: it would carry the files of another module into the build output.
+      if (fs.lstatSync(filePath).isSymbolicLink()) {
+        continue;
+      }
       const isDirectory = fs.statSync(filePath).isDirectory();
       if (isDirectory) {
         if ((isFilter && !this.includedModules.includes(file)) || file === '.cached') {

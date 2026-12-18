@@ -191,6 +191,9 @@ export class CangjieDependency {
       this._log.printErrorExit('TOML_CONTENT_CONFIG_ERROR',
         [codeContent, `${tomlPath}:${e.errorLine}:${e.errorColumn}`]);
     }
+    if (typeof tomlData?.[PACKAGE]?.[NAME] !== 'string' || !tomlData[PACKAGE][NAME].trim()) {
+      throw new Error('Missing package.name in ' + tomlPath);
+    }
     this.includedModules.push(tomlData[PACKAGE][NAME]);
     this.getDependencies(tomlData, workspacePathUri, excludeFiles);
     if (!this._binFilterHarPaths.includes(workspacePathUri)) {
@@ -220,7 +223,9 @@ export class CangjieDependency {
     }
     if (Object.prototype.hasOwnProperty.call(moduleLockData, REQUIRES) &&
       Object.prototype.hasOwnProperty.call(moduleLockData[REQUIRES], moduleName) &&
-      checkIsValid(moduleLockData[REQUIRES][moduleName][GIT_COMMIT_ID])) {
+      /^[\p{L}\p{N}_-][\p{L}\p{N}_.-]*$/u.test(moduleName) &&
+      typeof moduleLockData[REQUIRES][moduleName][GIT_COMMIT_ID] === 'string' &&
+      /^[a-zA-Z0-9_-]+$/.test(moduleLockData[REQUIRES][moduleName][GIT_COMMIT_ID])) {
       return path.join(cjpmConfigPath, moduleName, moduleLockData[REQUIRES][moduleName][GIT_COMMIT_ID]);
     }
     return '';
@@ -234,6 +239,10 @@ export class CangjieDependency {
     const files = fs.readdirSync(folderPath);
     for (const file of files) {
       const filePath = path.join(folderPath, file);
+      // A linked entry is never followed: it would carry the files of another module into the build output.
+      if (fs.lstatSync(filePath).isSymbolicLink()) {
+        continue;
+      }
       const isDirectory = fs.statSync(filePath).isDirectory();
       if (isDirectory) {
         const isUnNeedCopy = (isFilter && !this.includedModules.includes(file)) || file === '.cached' ||

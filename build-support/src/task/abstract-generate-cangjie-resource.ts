@@ -22,10 +22,10 @@ import {BaseCangjieTask} from './base-cangjie-task';
 import {NAME, PACKAGE} from '../constants/constants';
 import {checkIsValid, replaceWithEnv} from '../utils/common-utils';
 import {
-  createDir,
   onlyCangjieModule,
   readModuleConfigToml,
   readTomlSrcDir,
+  syncGeneratedFile,
   validateCangjieEntry
 } from '../utils/cangjie-file-util';
 import {TOML} from '../utils/toml/toml-export';
@@ -127,7 +127,7 @@ export abstract class AbstractGenerateCangjieResource extends BaseCangjieTask {
       }
       const abilityName = srcEntry.substring(srcEntry.lastIndexOf('.') + 1);
       registerAbilities +=
-        `let ${name.toUpperCase()}_REGISTER_RESULT = UIAbility.registerCreator("${name}", {=> ${abilityName}()})\n`;
+        `let ${name.toUpperCase().replace(/[^\p{L}\p{N}_]/gu, '_').replace(/^(?=\p{N})/u, '_')}_REGISTER_RESULT = UIAbility.registerCreator("${name}", {=> ${abilityName}()})\n`;
     });
     const defaultImport = `package ${packageName}\n\nimport kit.AbilityKit.UIAbility\n`;
     const cangjieSrcPath = path.resolve(this.cjSource, readTomlSrcDir(this.readTomlContent()));
@@ -135,15 +135,9 @@ export abstract class AbstractGenerateCangjieResource extends BaseCangjieTask {
       return;
     }
     const registerFilePath = path.join(cangjieSrcPath, 'ability_mainability_entry.cj');
-    if (checkIsValid(registerAbilities)) {
-      createDir(cangjieSrcPath);
-      registerAbilities = `${defaultImport}${importPackages}\n${registerAbilities}`;
-      fs.writeFileSync(registerFilePath, registerAbilities);
-    } else if (fs.existsSync(registerFilePath)) {
-      fs.unlinkSync(registerFilePath);
-    } else {
-      // do nothing
-    }
+    const content = checkIsValid(registerAbilities) ?
+      `${defaultImport}${importPackages}\n${registerAbilities}` : undefined;
+    syncGeneratedFile(this.moduleModel.getProjectDir(), registerFilePath, content);
   }
 
   protected generateAbilityStageRegisters(packageName: string): void {
@@ -169,21 +163,14 @@ export abstract class AbstractGenerateCangjieResource extends BaseCangjieTask {
     }
     registerAbilities += 'import kit.AbilityKit.AbilityStage\n\n';
     const abilityName = srcEntry.substring(srcEntry.lastIndexOf('.') + 1);
-    registerAbilities += `let ${name.toUpperCase()}_STAGE_REGISTER_RESULT` +
+    registerAbilities += `let ${name.toUpperCase().replace(/[^\p{L}\p{N}_]/gu, '_').replace(/^(?=\p{N})/u, '_')}_STAGE_REGISTER_RESULT` +
       ` = AbilityStage.registerCreator("${name}", {=> ${abilityName}()})\n`;
     const cangjieSrcPath = path.resolve(this.cjSource, readTomlSrcDir(this.readTomlContent()));
     if (!fs.existsSync(cangjieSrcPath)) {
       return;
     }
     const registerFilePath = path.join(cangjieSrcPath, `module_${this.moduleName}_entry.cj`);
-    if (checkIsValid(registerAbilities)) {
-      createDir(cangjieSrcPath);
-      fs.writeFileSync(registerFilePath, registerAbilities);
-    } else if (fs.existsSync(registerFilePath)) {
-      fs.unlinkSync(registerFilePath);
-    } else {
-      // do nothing
-    }
+    syncGeneratedFile(this.moduleModel.getProjectDir(), registerFilePath, registerAbilities);
   }
 
   private readTomlContent(): any {

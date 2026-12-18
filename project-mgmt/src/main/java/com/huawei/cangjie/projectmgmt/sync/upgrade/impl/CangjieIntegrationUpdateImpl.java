@@ -10,14 +10,12 @@ package com.huawei.cangjie.projectmgmt.sync.upgrade.impl;
 
 import static com.huawei.cangjie.projectmgmt.resources.CangjieProjectMgmtBundle.message;
 import static com.huawei.cangjie.projectmgmt.utils.Constants.OH_PACKAGE_JSON5_FILE;
-import static com.huawei.deveco.projectmgmt.ohos.utils.CommonConstant.HVIGOR;
 
 import com.huawei.cangjie.projectmgmt.sync.upgrade.provider.CangjieUpdateProvider;
 import com.huawei.cangjie.projectmgmt.utils.DependencyHandlerUtil;
 import com.huawei.deveco.projectmodel.ohos.model.ModuleModel;
 import com.huawei.deveco.projectmodel.ohos.model.ProjectModel;
 import com.huawei.deveco.projectmodel.ohos.sync.SyncRequest;
-import com.huawei.deveco.projectmodel.ohos.util.ProjectUtil;
 import com.huawei.deveco.projectmodel.ohos.util.PsiJsonFileUtil;
 import com.huawei.hvigor.utils.HvigorPathUtil;
 
@@ -27,7 +25,6 @@ import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiElement;
@@ -35,14 +32,11 @@ import com.intellij.psi.codeStyle.CodeStyleManager;
 import com.intellij.psi.util.PsiTreeUtil;
 
 import org.apache.commons.collections.CollectionUtils;
-import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -152,8 +146,6 @@ public class CangjieIntegrationUpdateImpl implements CangjieUpdateProvider {
         if (buildObj == null) {
             return true;
         }
-        String buildSupportPath =
-            StringUtil.trim(PsiJsonFileUtil.getPsiJsonString(dependenciesObject, CANGJIE_BUILD_KEY));
         WriteCommandAction.runWriteCommandAction(project, () -> {
             deletePropWithComma(buildObj);
             CodeStyleManager.getInstance(project).reformat(packageJsonRootObj);
@@ -161,23 +153,8 @@ public class CangjieIntegrationUpdateImpl implements CangjieUpdateProvider {
         String jsonText = ReadAction.compute(packageJsonRootObj::getText);
         DependencyHandlerUtil.writeTextToFile(projectHvigorConfigPath.toFile(), jsonText, project);
         // delete cangjie-build-support.tgz
-        if (StringUtils.isBlank(buildSupportPath)) {
-            return true;
-        }
-        String rawPath = StringUtils.removeStart(buildSupportPath.trim(), LOCAL_DEPENDENCIES_PREFIX);
-        if (StringUtils.isBlank(rawPath)) {
-            return true;
-        }
-        Path tgzPath = Paths.get(rawPath);
-        if (!tgzPath.isAbsolute()) {
-            tgzPath = Paths.get(ProjectUtil.getProjectPath(project), HVIGOR).resolve(tgzPath).normalize();
-        }
-        try {
-            return Files.deleteIfExists(tgzPath);
-        } catch (IOException e) {
-            LOGGER.warn(String.format(Locale.ENGLISH, "Delete cangjie-build-support.tgz file failed: %s", tgzPath));
-            return false;
-        }
+        // Local dependency archives may be shared. Migration only owns the manifest entry.
+        return true;
     }
 
     private Optional<JsonObject> getPackageJson(Project project, Path hvigorConfigPath) {
