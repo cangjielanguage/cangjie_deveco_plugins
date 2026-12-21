@@ -257,7 +257,7 @@ public class CangjieEditorEventManager extends EditorEventManager {
             LOG.warn("Get quick doc error");
             wrapper.crashed(e);
             TraceUtils.trace(TraceUtils.Action.LSP_CRASH);
-            CrashLogPackager.packageLogFiles();
+            CrashLogPackager.packageLogFiles(project);
         } catch (TimeoutException e) {
             timeoutCrashCheck(requestManager);
             LOG.warn("Get quick doc timeout");
@@ -294,7 +294,7 @@ public class CangjieEditorEventManager extends EditorEventManager {
             LOG.warn("Hover error");
             wrapper.crashed(e);
             TraceUtils.trace(TraceUtils.Action.LSP_CRASH);
-            CrashLogPackager.packageLogFiles();
+            CrashLogPackager.packageLogFiles(project);
         }
         return hoverResult;
     }
@@ -481,7 +481,7 @@ public class CangjieEditorEventManager extends EditorEventManager {
                 LOG.warn("Completion error");
                 this.wrapper.crashed(var8);
                 TraceUtils.trace(TraceUtils.Action.LSP_CRASH);
-                CrashLogPackager.packageLogFiles();
+                CrashLogPackager.packageLogFiles(project);
                 promise.complete(null);
                 logCompletion(trace, Outcome.REQUEST_ERROR, queuedAt);
             }
@@ -535,7 +535,7 @@ public class CangjieEditorEventManager extends EditorEventManager {
             LOG.warn("Completion error");
             this.wrapper.crashed(var8);
             TraceUtils.trace(TraceUtils.Action.LSP_CRASH);
-            CrashLogPackager.packageLogFiles();
+            CrashLogPackager.packageLogFiles(project);
             return lookupItems;
         }
     }
@@ -746,7 +746,7 @@ public class CangjieEditorEventManager extends EditorEventManager {
             LOG.warn("Find references link error");
             this.wrapper.crashed(exception);
             TraceUtils.trace(TraceUtils.Action.LSP_CRASH);
-            CrashLogPackager.packageLogFiles();
+            CrashLogPackager.packageLogFiles(project);
             return new Pair<>(null, null);
         }
     }
@@ -777,7 +777,7 @@ public class CangjieEditorEventManager extends EditorEventManager {
                     LOG.warn("Signature help error");
                     this.wrapper.crashed(var10);
                     TraceUtils.trace(TraceUtils.Action.LSP_CRASH);
-                    CrashLogPackager.packageLogFiles();
+                    CrashLogPackager.packageLogFiles(project);
                 } catch (Exception var11) {
                     LOG.warn("Internal error occurred when processing signature help");
                 }

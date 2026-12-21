@@ -35,8 +35,6 @@ import com.huawei.deveco.projectmodel.ohos.v2.impl.HvigorProductV2;
 
 import com.intellij.openapi.diagnostic.Logger;
 
-import org.apache.commons.lang3.StringUtils;
-
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -46,6 +44,7 @@ import java.util.Hashtable;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 
@@ -62,8 +61,6 @@ public class CangjieOhosTestRunner {
     private static final int TIMEOUT = 3 * 1000;
 
     private static final int DEFAULT_DEBUG_TIME_OUT = 600000;
-
-    private static final String POUND_SIGN = "#";
 
     private static final String DS_STORE = ".DS_Store";
 
@@ -163,7 +160,11 @@ public class CangjieOhosTestRunner {
         if (!instrumentCommands.isEmpty()) {
             return instrumentCommands;
         }
-        setWakeupCommand();
+        String moduleName = configuration.getOhosTestModuleName();
+        if (!CangjieTestLaunchArgs.isValidToken(moduleName)
+            || !CangjieTestLaunchArgs.isValidToken(appInfo.getBundleName())) {
+            return java.util.Collections.emptyList();
+        }
         List<String> hdcArgs = new ArrayList<>();
         hdcArgs.add("aa test -b");
         String bundleName = appInfo.getBundleName();
@@ -198,13 +199,12 @@ public class CangjieOhosTestRunner {
         hdcArgs.add(configuration.getOhosTestModuleName());
         hdcArgs.add("-s unittest");
         hdcArgs.add(findRunnerPath());
-        String testName = className;
-        testName = initTestTargetParams(testName);
         // 校验失败返回空的参数信息
-        if (testName == null) {
+        Optional<String> testName = initTestTargetParams();
+        if (testName.isEmpty() || !testName.get().matches("[\\p{L}\\p{N}_.,#]*")) {
             return Collections.EMPTY_LIST;
         }
-        hdcArgs.add("-s class " + testName);
+        hdcArgs.add("-s class " + testName.get());
         if (appInfo.isDebug()) {
             hdcArgs.add("-D");
         }
@@ -213,26 +213,18 @@ public class CangjieOhosTestRunner {
                 hdcArgs.add("-s coverage true");
             }
         }
+        setWakeupCommand();
         instrumentCommands.add(String.join(" ", hdcArgs));
         return instrumentCommands;
     }
 
     /**
-     * set unlock screen command
+     * set unlock screen command, every argument is validated on its own; the command is only added when
+     * every argument is valid
      */
     public void setWakeupCommand() {
-        String abilityName = configuration.getAbilityName();
-        if (StringUtils.isEmpty(abilityName)) {
-            return;
-        }
-        List<String> hdcArgs = new ArrayList<>();
-        hdcArgs.add("aa start -b");
-        hdcArgs.add(appInfo.getBundleName());
-        hdcArgs.add("-a");
-        hdcArgs.add(abilityName);
-        hdcArgs.add("-m");
-        hdcArgs.add(configuration.getOhosTestModuleName());
-        instrumentCommands.add(String.join(" ", hdcArgs));
+        CangjieTestLaunchArgs.buildWakeupCommand(appInfo.getBundleName(), configuration.getAbilityName(),
+                configuration.getOhosTestModuleName()).ifPresent(instrumentCommands::add);
     }
 
     /**
@@ -250,19 +242,15 @@ public class CangjieOhosTestRunner {
      * 单个测试用例：   className#methodName
      * 整个测试包执行： className,className
      *
-     * @param testName testName
-     * @return str 测试参数
+     * @return str 测试参数, empty when the class or method name is invalid and the tests must not be launched
      */
-    private String initTestTargetParams(String testName) {
+    private Optional<String> initTestTargetParams() {
         if (validateResult != null) {
             appInfo.getConsoleView().print(validateResult.getErrorMsg(), LOG_WARNING_OUTPUT);
         }
 
-        String result = testName;
-        if (className != null && !StringUtils.isEmpty(methodName)) {
-            result = className + POUND_SIGN + methodName;
-        }
-        return result;
+        // the separators ',' and '#' are only inserted here, an invalid class or method name means no launch
+        return CangjieTestLaunchArgs.buildTestClassArg(className, methodName);
     }
 
     /**

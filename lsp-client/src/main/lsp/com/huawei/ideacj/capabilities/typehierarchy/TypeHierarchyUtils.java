@@ -195,7 +195,7 @@ public class TypeHierarchyUtils {
         } catch (JsonRpcException e) {
             wrapper.crashed(e);
             TraceUtils.trace(TraceUtils.Action.LSP_CRASH);
-            CrashLogPackager.packageLogFiles();
+            CrashLogPackager.packageLogFiles(wrapper.getProject());
         }
         return new ArrayList<>();
     }

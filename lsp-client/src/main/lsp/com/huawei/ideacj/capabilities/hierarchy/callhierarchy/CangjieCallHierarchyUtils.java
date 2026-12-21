@@ -113,7 +113,7 @@ public class CangjieCallHierarchyUtils {
             TraceUtils.trace(TraceUtils.Action.CALL_HIERARCHY, TraceUtils.Cause.CRASH);
             eventManager.wrapper.crashed(e);
             TraceUtils.trace(TraceUtils.Action.LSP_CRASH);
-            CrashLogPackager.packageLogFiles();
+            CrashLogPackager.packageLogFiles(eventManager.wrapper.getProject());
         }
         return null;
     }
