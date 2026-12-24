@@ -24,6 +24,7 @@ import com.huawei.ideacj.lsp.utils.Constants;
 import com.huawei.ideacj.lsp.utils.LspConfigUtils;
 
 import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONException;
 import com.alibaba.fastjson2.JSONObject;
 
 import com.intellij.ide.plugins.IdeaPluginDescriptor;
@@ -135,9 +136,6 @@ public class CangjieCommandsServerDefinition extends RawCommandServerDefinition 
     }
 
     private ProcessBuilder createProcessBuilder(List<String> commands, String workingDir) throws IOException {
-        commands.forEach((c) -> {
-            c = c.replace("'", "");
-        });
         ProcessBuilder tempBuilder = new ProcessBuilder(commands);
         tempBuilder.directory(new File(workingDir));
         tempBuilder.redirectError(ProcessBuilder.Redirect.INHERIT);
@@ -170,8 +168,7 @@ public class CangjieCommandsServerDefinition extends RawCommandServerDefinition 
             Path depsPath = Paths.get(basePath, DOT_IDEA_DIR, DOT_DEVECO_DIR,
                     CANGJIE_CACHE_DIR, DEPENDENCY_FILE);
             try {
-                String content = new String(Files.readAllBytes(depsPath));
-                JSONObject multiModuleOption = JSON.parseObject(content);
+                JSONObject multiModuleOption = readDependencyCache(depsPath);
                 options.put(Constants.MULTI_MODULE_OPTION,
                         multiModuleOption.getJSONObject(Constants.MULTI_MODULE_OPTION));
             } catch (IOException e) {
@@ -253,6 +250,31 @@ public class CangjieCommandsServerDefinition extends RawCommandServerDefinition 
         compileOptField.put(Constants.CONDITION_PRODUCT, product.getName());
     }
 
+    /**
+     * Read the dependency cache without changing files that may be updated by another process.
+     *
+     * @param depsPath dependency cache file path
+     * @return the parsed cache object, or an empty object when the cache is unavailable
+     * @throws IOException when the cache file cannot be read
+     */
+    private static JSONObject readDependencyCache(Path depsPath) throws IOException {
+        if (!Files.exists(depsPath)) {
+            return new JSONObject();
+        }
+        String content = Files.readString(depsPath);
+        if (StringUtils.isBlank(content)) {
+            LOG.warn("Ignoring blank Cangjie dependency cache.");
+            return new JSONObject();
+        }
+        try {
+            JSONObject cache = JSON.parseObject(content);
+            return cache == null ? new JSONObject() : cache;
+        } catch (JSONException damagedCache) {
+            LOG.warn("Ignoring damaged Cangjie dependency cache.");
+            return new JSONObject();
+        }
+    }
+
     private void initDefaultConditionCompileOption(Map<String, Object> options, LspProject lspProject) {
         if (!options.containsKey(Constants.CONDITION_COMPILE_OPTION)) {
             options.put(Constants.CONDITION_COMPILE_OPTION, new JSONObject());
@@ -293,8 +315,7 @@ public class CangjieCommandsServerDefinition extends RawCommandServerDefinition 
         Path depsPath = Paths.get(basePath, DOT_IDEA_DIR, DOT_DEVECO_DIR,
                 CANGJIE_CACHE_DIR, DEPENDENCY_FILE);
         try {
-            String content = new String(Files.readAllBytes(depsPath));
-            JSONObject multiModuleOption = JSON.parseObject(content);
+            JSONObject multiModuleOption = readDependencyCache(depsPath);
             options.put(
                     Constants.MODULE_CONDITION_COMPILE_OPTION,
                     multiModuleOption.getJSONObject(Constants.MODULE_CONDITION_COMPILE_OPTION));
