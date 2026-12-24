@@ -9,6 +9,7 @@
 package com.huawei.cangjie.debugger.ohos;
 
 import com.huawei.bitfun.utils.CodeCheckByPassUtils;
+import com.huawei.cangjie.debugger.utils.LogUtils;
 import com.huawei.deveco.ohos.debugcommon.debugger.NativeDebuggerState;
 import com.huawei.deveco.ohos.debugcommon.module.ModuleWrapper;
 import com.huawei.deveco.projectmodel.ohos.model.TargetManager;
@@ -17,14 +18,17 @@ import com.huawei.deveco.projectmodel.ohos.model.impl.OhosTarget;
 import com.huawei.deveco.projectmodel.ohos.v2.ProductV2;
 
 import com.google.common.collect.Sets;
+import com.intellij.openapi.diagnostic.Logger;
 
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.io.FileFilter;
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -38,6 +42,8 @@ import java.util.Set;
  * @since 2022-12-1
  */
 public class SymbolFileSearcher {
+    private static final Logger LOGGER = Logger.getInstance(SymbolFileSearcher.class);
+
     /**
      * device abi
      */
@@ -59,9 +65,16 @@ public class SymbolFileSearcher {
      * @param paths path
      * @throws IOException exception
      */
-    protected static void addSymbolDirectories(@NotNull Set<File> symDirs, @NotNull Iterable<String> paths)
+    protected static void addSymbolDirectories(@NotNull Set<File> symDirs, @Nullable Iterable<String> paths)
         throws IOException {
+        if (paths == null) {
+            return;
+        }
         for (String path : paths) {
+            Path symbolDir = parseSymbolDir(path);
+            if (symbolDir == null) {
+                continue;
+            }
             FileFilter symbolFileFilter = (file) -> {
                 if (file == null) {
                     return false;
@@ -70,7 +83,26 @@ public class SymbolFileSearcher {
                 return file.isFile() && fileName.endsWith("so");
             };
 
-            Files.walkFileTree(Path.of(path), getVisitor(symDirs, symbolFileFilter));
+            Files.walkFileTree(symbolDir, getVisitor(symDirs, symbolFileFilter));
+        }
+    }
+
+    /**
+     * 调试器配置的符号目录需符合本机路径语法：空白或无法解析的条目跳过并记录日志，避免中断整个符号搜索
+     *
+     * @param path configured symbol dir
+     * @return parsed path, or null if the entry is blank or invalid
+     */
+    @Nullable
+    private static Path parseSymbolDir(String path) {
+        if (path == null || path.isBlank()) {
+            return null;
+        }
+        try {
+            return Path.of(path);
+        } catch (InvalidPathException e) {
+            LogUtils.printCangjieLogWarn(LOGGER, "Invalid symbol dir: " + path + ", reason: " + e.getReason());
+            return null;
         }
     }
 

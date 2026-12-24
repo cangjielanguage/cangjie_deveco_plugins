@@ -108,7 +108,9 @@ public class DualCangjieXDebugProcess extends OhCangjieXDebugProcess {
     protected void pushLldbServerToDevice(ProgressIndicator indicator)
             throws ExecutionException, IOException, TimeoutException {
         super.pushLldbServerToDevice(indicator);
-        this.symbolFilesInfo.setSymbolDirs(CangjieAttachParamsUtils.getSymbolDirs());
+        // 符号目录由当前调试会话自行持有，避免多会话并发时静态状态相互覆盖
+        this.symbolFilesInfo.setSymbolDirs(CangjieAttachParamsUtils.resolveSymbolDirs(
+                this.lldbServerManager.getDebuggerState(), this.lldbServerManager.getOhAbi()));
     }
 
     @Override
