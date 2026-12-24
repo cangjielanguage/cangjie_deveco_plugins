@@ -25,7 +25,14 @@ import {
 } from '../../types/hvigor-imports';
 import {spawnSync, type SpawnSyncOptions} from 'child_process';
 import {BaseCangjieTask} from './base-cangjie-task';
-import {checkIsValid, getDemandSrcPackages, getSeamlessPath, normalizeCjpmTomlPath, retry} from '../utils/common-utils';
+import {
+  checkIsValid,
+  getCjpmConfigPath,
+  getDemandSrcPackages,
+  getSeamlessPath,
+  normalizeCjpmTomlPath,
+  retry
+} from '../utils/common-utils';
 import {
   areChildPath,
   cangjieSrcRelatePath,
@@ -237,8 +244,18 @@ export class AbstractCompileCangjie extends BaseCangjieTask {
     const extendLibPath = cangjiePathImpl.getExtendLibPath(isHar);
     FileUtil.checkDirWithoutDelete(extendLibPath);
     const excludeFiles = [this.sdkCangjieComponent.apiPath];
+    const allModules = this.projectModel.getAllModules();
+    const dependencyRoots: string[] = [
+      this.projectModel.getProjectDir(),
+      ...(allModules ?? []).map(module => module.getProjectDir()),
+      ...Array.from(this.service.getHarDependencies(), har => har.getDependencyRootPath()),
+      this.sdkCangjieComponent.sdkRoot,
+      getCjpmConfigPath('git'),
+      getCjpmConfigPath('repository'),
+    ].filter((dir): dir is string => checkIsValid(dir));
     if (isByteCodeHar) {
-      const cjDependenciesUtil = new CangjieDependency(cangjiePathImpl.abi, dependsEnv, this.targetService);
+      const cjDependenciesUtil = new CangjieDependency(cangjiePathImpl.abi, dependsEnv, this.targetService,
+        dependencyRoots);
       cjDependenciesUtil.srcFilterHarPaths = this.srcFilterHarPaths;
       cjDependenciesUtil.binFilterHarPaths = this.binFilterHarPaths;
       cjDependenciesUtil.packageName = tomlName;
@@ -253,7 +270,7 @@ export class AbstractCompileCangjie extends BaseCangjieTask {
           cangjiePathImpl.getIntermediatesCjBinLibs());
       }
     } else {
-      const cjDependenciesUtil = new CangjieHapDependency(cangjiePathImpl.abi, dependsEnv);
+      const cjDependenciesUtil = new CangjieHapDependency(cangjiePathImpl.abi, dependsEnv, dependencyRoots);
       cjDependenciesUtil.doFindAllDependencies(this.cjSource, excludeFiles);
       const cjBuildOutputPath = cangjiePathImpl.getIntermediatesCjBuildRelease();
       const onlyCangjieHar = false;
@@ -381,7 +398,8 @@ export class AbstractCompileCangjie extends BaseCangjieTask {
       await this.copyDemandDependLibs(binDependFiles, rootDestPath);
     }
     if (hasEtsModule(this.moduleModel.getProjectDir())) {
-      await retry(() => copySpecifiedFiles(LOADER_SO_LIBS, loaderSoSrcPath, rootDestPath));
+      await retry(() => copySpecifiedFiles(LOADER_SO_LIBS, loaderSoSrcPath, rootDestPath,
+        this.sdkCangjieComponent?.sdkRoot));
     }
   }
 
@@ -428,9 +446,10 @@ export class AbstractCompileCangjie extends BaseCangjieTask {
         runtimeLibSrcPath = cangjiePathImpl.getAsanRuntimeLibsPathByAbi();
         runtimeLibDestPath = cangjiePathImpl.getIntermediatesCjAsanLibs();
         await copySpecifiedFiles(ASAN_RUNTIME_DEPEND_LIBS, cangjiePathImpl.getRuntimeOhosPathByAbi(),
-          runtimeLibDestPath);
+          runtimeLibDestPath, this.sdkCangjieComponent?.sdkRoot);
       }
-      await copySpecifiedFiles(COMPATIBILITY_RUNTIME_LIBS_50, runtimeLibSrcPath, runtimeLibDestPath);
+      await copySpecifiedFiles(COMPATIBILITY_RUNTIME_LIBS_50, runtimeLibSrcPath, runtimeLibDestPath,
+        this.sdkCangjieComponent?.sdkRoot);
     }
   }
 
@@ -467,9 +486,10 @@ export class AbstractCompileCangjie extends BaseCangjieTask {
         runtimeLibSrcPath = cangjiePathImpl.getAsanRuntimeLibsPathByAbi();
         runtimeLibDestPath = asanDestPath;
         await copySpecifiedFiles(ASAN_RUNTIME_DEPEND_LIBS, cangjiePathImpl.getRuntimeOhosPathByAbi(),
-          runtimeLibDestPath);
+          runtimeLibDestPath, this.sdkCangjieComponent?.sdkRoot);
       }
-      await copySpecifiedFiles(COMPATIBILITY_RUNTIME_LIBS_50, runtimeLibSrcPath, runtimeLibDestPath);
+      await copySpecifiedFiles(COMPATIBILITY_RUNTIME_LIBS_50, runtimeLibSrcPath, runtimeLibDestPath,
+        this.sdkCangjieComponent?.sdkRoot);
     }
   }
 
@@ -762,7 +782,7 @@ export class AbstractCompileCangjie extends BaseCangjieTask {
 
     // Do not copy the libcangjie-runtime.so file under 5.1
     COMPATIBILITY_RUNTIME_LIBS_50.forEach(item => soNames.delete(item));
-    await copySpecifiedFiles([...soNames], srcPath, destPath);
+    await copySpecifiedFiles([...soNames], srcPath, destPath, this.sdkCangjieComponent?.sdkRoot);
   }
 
   private collectDeps(stackSoNames: string[], depMap: Map<string, string[]>): Set<string> {
@@ -792,7 +812,7 @@ export class AbstractCompileCangjie extends BaseCangjieTask {
   private async copyDemandStdLibs(packages: Set<string>, runtimeLibPath: string, destPath: string): Promise<void> {
     const soNames = [...packages].map(pkg => `libcangjie-${pkg.replace('.', '-')}.so`).
       filter(soName => STD_DEMAND_ALL_LIBS.includes(soName));
-    await copySpecifiedFiles(soNames, runtimeLibPath, destPath);
+    await copySpecifiedFiles(soNames, runtimeLibPath, destPath, this.sdkCangjieComponent?.sdkRoot);
   }
 
   private addSourceDepend(hasRootPkgName: any, sourceDependFiles: Map<string, string[]>, rootPackageName: any,
@@ -1228,11 +1248,13 @@ export class AbstractCompileCangjie extends BaseCangjieTask {
       const soName = `lib${packageName}.so`;
       const diffLibs = this.diffSoMap.get(soName);
       if (diffLibs !== undefined && diffLibs !== null && diffLibs.length > 0) {
-        await retry(() => copySpecifiedFiles(diffLibs, cangjiePathImpl.getEscapeWrapperDiffPathByAbi(), ohosDestPath));
+        await retry(() => copySpecifiedFiles(diffLibs, cangjiePathImpl.getEscapeWrapperDiffPathByAbi(),
+          ohosDestPath, this.sdkCangjieComponent?.sdkRoot));
       }
       const mockLibs = this.mockSoMap.get(soName);
       if (mockLibs !== undefined && mockLibs !== null && mockLibs.length > 0) {
-        await retry(() => copySpecifiedFiles(mockLibs, cangjiePathImpl.getEscapeWrapperMockPathByAbi(), ohosDestPath));
+        await retry(() => copySpecifiedFiles(mockLibs, cangjiePathImpl.getEscapeWrapperMockPathByAbi(),
+          ohosDestPath, this.sdkCangjieComponent?.sdkRoot));
       }
     }
   }
