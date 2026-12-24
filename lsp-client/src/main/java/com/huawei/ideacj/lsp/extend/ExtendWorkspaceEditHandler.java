@@ -56,6 +56,7 @@ import java.io.File;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -412,6 +413,10 @@ public class ExtendWorkspaceEditHandler extends WorkspaceEditHandler {
                 try {
                     URI uri = new URI(FileUtils.sanitizeURI(fileUri));
                     File ioFile = new File(uri);
+                    if (!isInsideOpenedProject(ioFile)) {
+                        LOG.warn("CreateFile rejected, target is outside the opened projects: " + fileUri);
+                        return;
+                    }
                     File parentDirFile = ioFile.getParentFile();
                     if (parentDirFile == null) {
                         LOG.error("Cannot get parent directory for: " + fileUri);
@@ -443,12 +448,34 @@ public class ExtendWorkspaceEditHandler extends WorkspaceEditHandler {
                     String initialContent = readFileContent(newFile);
                     result[0] = new CreateFileUndoInfo(curProject[0], newFile, parentDir, ioFile.getName(),
                         createdDirs ? parentDirFile : null, initialContent, activeDocument);
-                } catch (URISyntaxException | IOException e) {
+                } catch (URISyntaxException | IOException | IllegalArgumentException e) {
                     LOG.error("VFS file creation failed: " + fileUri);
                 }
             });
         });
         return result[0];
+    }
+
+    /**
+     * A file created on behalf of the server must stay inside the directory of an opened project.
+     *
+     * @param ioFile the file the server asked to create
+     * @return true when the canonical target path is below an opened project directory
+     * @throws IOException when the canonical path cannot be resolved
+     */
+    private static boolean isInsideOpenedProject(File ioFile) throws IOException {
+        Path target = ioFile.getCanonicalFile().toPath().toAbsolutePath().normalize();
+        for (Project project : ProjectManager.getInstance().getOpenProjects()) {
+            String basePath = project.getBasePath();
+            if (basePath == null) {
+                continue;
+            }
+            Path projectDir = new File(basePath).getCanonicalFile().toPath().normalize();
+            if (target.startsWith(projectDir)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void registerCreateFileUndoAction(CreateFileUndoInfo info) {
@@ -606,11 +633,17 @@ public class ExtendWorkspaceEditHandler extends WorkspaceEditHandler {
     private static void openClosedFiles(Map<String, List<TextEdit>> changes,
                                         Project[] curProject, List<VirtualFile> openedEditors) {
         for (String key: changes.keySet()) {
-            URI uri = URI.create(key);
+            URI uri;
+            try {
+                uri = URI.create(key);
+            } catch (IllegalArgumentException exception) {
+                LOG.warn("Skip malformed document uri: " + key);
+                continue;
+            }
             String realUri;
             try {
                 realUri = Path.of(uri).toRealPath().toUri().toString();
-            } catch (IOException exception) {
+            } catch (IOException | IllegalArgumentException | FileSystemNotFoundException exception) {
                 continue;
             }
 
