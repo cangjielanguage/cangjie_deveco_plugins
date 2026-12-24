@@ -34,12 +34,15 @@ import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.xdebugger.impl.XDebuggerManagerImpl;
 
+import org.jetbrains.annotations.Nullable;
+
 import java.io.File;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeoutException;
+import java.util.regex.Pattern;
 
 /**
  * User model lldbServerStarter
@@ -48,6 +51,11 @@ import java.util.concurrent.TimeoutException;
  */
 public class UserModelLldbServerStarter extends LldbServerManager {
     private static final String LLDB_TARGET_ROOT = "/data/local/tmp/debugserver/";
+
+    /**
+     * ability 名允许的字符：字母、数字、下划线、点号与连字符
+     */
+    private static final Pattern ABILITY_NAME_PATTERN = Pattern.compile("^[\\p{L}\\p{N}_.\\-]+$");
 
     private static final Logger LOGGER = Logger.getInstance(UserModelLldbServerStarter.class);
 
@@ -114,7 +122,7 @@ public class UserModelLldbServerStarter extends LldbServerManager {
     }
 
     @Override
-    protected String startLldbServer() {
+    protected String startLldbServer(String loggingTargetChannels) {
         ExecutorService executorService = ThreadUtils.createSingleThreadExecutor("userModel lldb-server executor");
         try {
             executorService.execute(
@@ -124,7 +132,13 @@ public class UserModelLldbServerStarter extends LldbServerManager {
                             abilityName = getAbilityNameFromBmDump();
                             LogUtils.printCangjieLogInfo(LOGGER, "getAbilityNameFromBmDump:" + abilityName);
                         }
-                        String startCmd = getStarCmd(abilityName);
+                        String startCmd = getStarCmd(abilityName, loggingTargetChannels);
+                        if (startCmd == null) {
+                            String message = "Invalid ability name, lldb-server is not started";
+                            LogUtils.printCangjieLogError(LOGGER, message);
+                            getMyPrinter().stderr(LogUtils.generateTimeStampForConsole(message));
+                            return;
+                        }
                         HdcUtils.sendSyncShellCommand(startCmd, userModeClient);
                     });
         } finally {
@@ -205,15 +219,27 @@ public class UserModelLldbServerStarter extends LldbServerManager {
         return abilityName;
     }
 
-    private String getStarCmd(String mainAbility) {
+    /**
+     * build lldb-server start command in user model
+     *
+     * @param mainAbility ability name, which is put into the hdc shell command directly, so only letters, digits,
+     *                    underscores, dots and hyphens are allowed
+     * @param loggingTargetChannels validated logging target channels
+     * @return start command, or null if the ability name is invalid
+     */
+    @Nullable
+    private String getStarCmd(String mainAbility, String loggingTargetChannels) {
+        if (mainAbility == null || !ABILITY_NAME_PATTERN.matcher(mainAbility).matches()) {
+            return null;
+        }
         String debugCmd = String.format(Locale.ENGLISH, "%s %s%s/%s %s \\\"%s\\\" %s \\\"%s\\\"",
                 userModeDestFilePath,
                 "platform --listen unix-abstract://",
                 myTargetSocketDir,
                 myPlatformSocketName, "--log-channels",
-                getDebuggerState().getLoggingTargetChannels(), "--log-file",
+                loggingTargetChannels, "--log-file",
                 LLDB_TARGET_ROOT + packageName + "/platform.log");
-        return String.format("aa process -a %s -b %s -D \"%s\";",
+        return String.format(Locale.ENGLISH, "aa process -a \"%s\" -b \"%s\" -D \"%s\";",
                 mainAbility, packageName, debugCmd);
     }
 
@@ -224,11 +250,7 @@ public class UserModelLldbServerStarter extends LldbServerManager {
      */
     @Override
     public void killLldbServer() throws TimeoutException {
-        String pkillLldbServerCmd = String.format("pkill lldb-server platform --listen unix-abstract://",
-                myTargetSocketDir,
-                myPlatformSocketName, "--log-channels",
-                getDebuggerState().getLoggingTargetChannels(), "--log-file",
-                LLDB_TARGET_ROOT + packageName + "/platform.log");
+        String pkillLldbServerCmd = "pkill lldb-server platform --listen unix-abstract://";
         HdcUtils.sendSyncShellCommand(pkillLldbServerCmd, userModeClient);
     }
 }
