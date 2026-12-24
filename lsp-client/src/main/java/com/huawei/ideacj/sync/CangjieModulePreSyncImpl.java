@@ -41,6 +41,12 @@ import java.util.List;
  * @since 2025/10/27
  */
 public class CangjieModulePreSyncImpl implements PreSync {
+    /** cjpm update run by the automatic pre-sync; build scripts are skipped because no user action asked for them. */
+    public static final String PRE_SYNC_UPDATE_COMMAND = "cjpm update --skip-script";
+
+    /** cjpm update run by the explicit "Sync Now" action of the editor notification. */
+    public static final String MANUAL_UPDATE_COMMAND = "cjpm update";
+
     @Override
     public void checkStatus(@NotNull ProjectModel projectModel, @NotNull SyncRequest syncRequest) {
         updateModule(projectModel);
@@ -53,7 +59,7 @@ public class CangjieModulePreSyncImpl implements PreSync {
         }
         Project project = projectModel.getProject();
         List<ModuleModel> modelsList = projectModel.getModuleModelList();
-        List<String> commands = CangjieCommandExecutor.confEnv(project, "cjpm update --skip-script");
+        List<String> commands = CangjieCommandExecutor.confEnv(project, PRE_SYNC_UPDATE_COMMAND);
         for (ModuleModel model : modelsList) {
             if (!(model instanceof OhosModuleModel) || !FileUtils.isCangjieModule(model)) {
                 continue;
