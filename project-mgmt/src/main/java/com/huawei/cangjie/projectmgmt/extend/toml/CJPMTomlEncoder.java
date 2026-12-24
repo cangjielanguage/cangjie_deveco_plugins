@@ -32,6 +32,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -48,6 +49,9 @@ public class CJPMTomlEncoder {
     private static final Logger LOG = Logger.getInstance(Toml.class);
 
     private static final LinkedHashMap<String, String> ESCAPE_CHARACTERS = new LinkedHashMap<>();
+
+    /** Characters allowed in a TOML bare key: letters, digits, underscore and hyphen. */
+    private static final Pattern BARE_KEY_PATTERN = Pattern.compile("[A-Za-z0-9_-]+");
 
     static {
         ESCAPE_CHARACTERS.put("\\", "\\\\");
@@ -108,7 +112,7 @@ public class CJPMTomlEncoder {
             if (parts.isEmpty()) {
                 return "";
             }
-            return "[" + String.join(".", parts) + "]";
+            return "[" + parts.stream().map(CJPMTomlEncoder::toTomlKey).collect(Collectors.joining(".")) + "]";
         }
 
         /**
@@ -120,7 +124,7 @@ public class CJPMTomlEncoder {
             if (path == null || path.isEmpty()) {
                 return StringUtils.EMPTY;
             }
-            return path.getLast();
+            return toTomlKey(path.getLast());
         }
     }
 
@@ -296,7 +300,7 @@ public class CJPMTomlEncoder {
 
                 if (diff.type == DiffEntry.Type.ADD) {
                     rewriter.insertAfter(ctx.getStop(),
-                            "\n" + diff.path.getLast() + " = " + objectToString(diff.newValue));
+                            "\n" + diff.keyName() + " = " + objectToString(diff.newValue));
                 }
 
                 if (diff.type == DiffEntry.Type.DELETE) {
@@ -423,12 +427,26 @@ public class CJPMTomlEncoder {
         return result;
     }
 
-    private String escapeString(String str) {
+    private static String escapeString(String str) {
         String result = str;
         for (Map.Entry<String, String> entry : ESCAPE_CHARACTERS.entrySet()) {
             result = result.replace(entry.getKey(), entry.getValue());
         }
         return result;
+    }
+
+    /**
+     * Render a key as a TOML key. Bare keys stay unchanged; any other key is written as a quoted string so that
+     * characters such as '.', '#', spaces or quotes keep their meaning in the table headers and key value pairs.
+     *
+     * @param key the key
+     * @return the bare or quoted key
+     */
+    static String toTomlKey(String key) {
+        if (key != null && BARE_KEY_PATTERN.matcher(key).matches()) {
+            return key;
+        }
+        return "\"" + escapeString(key == null ? StringUtils.EMPTY : key) + "\"";
     }
 
     private String objectToString(Object o) throws UnsupportedOperationException {
@@ -443,8 +461,8 @@ public class CJPMTomlEncoder {
             return "[" + list.stream().map(this::objectToString)
                     .collect(Collectors.joining(", ")) + "]";
         } else if (o instanceof Map<?, ?> v) {
-            return "{" + v.entrySet().stream().map(e -> e.getKey() + " = " + objectToString(e.getValue()))
-                    .collect(Collectors.joining(", ")) + "}";
+            return "{" + v.entrySet().stream().map(e -> toTomlKey(String.valueOf(e.getKey())) + " = "
+                    + objectToString(e.getValue())).collect(Collectors.joining(", ")) + "}";
         } else {
             throw new UnsupportedOperationException("unsupported object that cannot convert ot string");
         }
