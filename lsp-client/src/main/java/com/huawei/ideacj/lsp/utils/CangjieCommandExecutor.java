@@ -41,7 +41,6 @@ import java.io.IOException;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 
@@ -234,10 +233,7 @@ public class CangjieCommandExecutor {
         processBuilder.redirectErrorStream(true);
         if (project != null) {
             ProjectModel projectModel = CommonProjectUtil.getProjectModel(project);
-            Map<String, String> projectEnvs = CangjieEnvUtils.getProjectEnvs(projectModel.getProject());
-            if (projectEnvs != null) {
-                processBuilder.environment().putAll(projectEnvs);
-            }
+            CangjieEnvUtils.mergeProjectEnvs(projectModel.getProject(), processBuilder.environment());
         }
         if (workingDir != null) {
             processBuilder.directory(workingDir);

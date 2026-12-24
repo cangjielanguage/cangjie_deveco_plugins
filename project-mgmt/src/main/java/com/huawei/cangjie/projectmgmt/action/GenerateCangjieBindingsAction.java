@@ -214,10 +214,10 @@ public class GenerateCangjieBindingsAction extends AnAction {
         GeneralCommandLine generalCommandLine =
             new GeneralCommandLine().withExePath(a2cjToolOption.toString())
                 .withWorkDirectory(Paths.get(projectModel.getProjectPath()).toFile()).withParameters(a2cjCommands)
-                .withEnvironment(CangjieEnvUtils.getProjectEnvs(projectModel.getProject()))
                 .withRedirectErrorStream(true);
         String ideNodeLocation = InnerToolsLocationUtil.getIdeNodeLocation();
         Map<String, String> environment = generalCommandLine.getEnvironment();
+        CangjieEnvUtils.mergeProjectEnvs(projectModel.getProject(), environment);
         if (SystemInfo.isMac) {
             String systemPathEnv = System.getenv("PATH");
             environment.put("PATH", systemPathEnv + ":" + ideNodeLocation + ":" + ideNodeLocation + "/bin:");

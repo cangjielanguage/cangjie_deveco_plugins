@@ -956,7 +956,7 @@ public class TestUtil {
         }
 
         processBuilder.directory(executePath.toFile());
-        processBuilder.environment().putAll(CangjieEnvUtils.getProjectEnvs(projectModel.getProject()));
+        CangjieEnvUtils.mergeProjectEnvs(projectModel.getProject(), processBuilder.environment());
         Process process;
         try {
             process = processBuilder.start();

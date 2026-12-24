@@ -114,11 +114,13 @@ public class CangjieEnvUtils {
         configOhpmDependsEnv(project, dependsEnvMap);
         configLocalModulesEnv(projectModel, project, dependsEnvMap);
         configMacEnv(dependsEnvMap);
-        // The map is published only after every source has been merged, so a consumer never sees a partial state.
-        PROJECT_ENVS_MAP.put(project, dependsEnvMap);
         Set<String> dependencyEnvKeys = new HashSet<>(dependsEnvMap.keySet());
         dependencyEnvKeys.removeAll(sdkEnvKeys);
-        PROJECT_DEPENDENCY_ENV_KEYS_MAP.put(project, dependencyEnvKeys);
+        // Publish paths and their origin together so child processes use the same project snapshot.
+        synchronized (PROJECT_ENVS_MAP) {
+            PROJECT_ENVS_MAP.put(project, dependsEnvMap);
+            PROJECT_DEPENDENCY_ENV_KEYS_MAP.put(project, dependencyEnvKeys);
+        }
     }
 
     /**
@@ -150,7 +152,9 @@ public class CangjieEnvUtils {
      * @param target child environment to update
      */
     public static void mergeProjectEnvs(Project project, Map<String, String> target) {
-        CangjieEnvKeyPolicy.mergeProjectEnvs(target, getProjectEnvs(project), getProjectDependencyEnvKeys(project));
+        synchronized (PROJECT_ENVS_MAP) {
+            CangjieEnvKeyPolicy.mergeProjectEnvs(target, getProjectEnvs(project), getProjectDependencyEnvKeys(project));
+        }
     }
 
     private static String dependToPlaceHolder(String envName) {
