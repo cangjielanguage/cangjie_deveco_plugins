@@ -122,6 +122,17 @@ public class CangjieCompileArg {
      * @return string
      */
     public static String getCjcEnvs() {
+        return getCjcEnvs(cjSdkPath, previewerSdkPath);
+    }
+
+    /**
+     * get cjc env with the given sdk paths
+     *
+     * @param sdkPath sdk path
+     * @param previewerPath previewer sdk path
+     * @return string
+     */
+    public static String getCjcEnvs(String sdkPath, String previewerPath) {
         String cjcEnvs = "";
         String separator;
         if (SystemInfo.isWindows) {
@@ -129,52 +140,62 @@ public class CangjieCompileArg {
         } else {
             separator = MAC_PATH_SEPARATOR;
         }
-        cjcEnvs = cjcEnvs.concat(getRuntimePath()) + separator;
-        cjcEnvs = cjcEnvs.concat(getCjcpath()) + separator;
-        cjcEnvs = cjcEnvs.concat(getToolspath()) + separator;
-        cjcEnvs = cjcEnvs.concat(getCjOhosDllPath()) + separator;
-        cjcEnvs = cjcEnvs.concat(getPreviewCjLibRoot()) + separator;
-        cjcEnvs = cjcEnvs.concat(getPreviewerLibPath()) + separator;
-        cjcEnvs = cjcEnvs.concat(getMingw64Path()) + separator;
-        cjcEnvs = cjcEnvs.concat(getDebuggerpath()) + separator;
-        cjcEnvs = cjcEnvs.concat(getThirdTimeBinPath()) + separator;
-        cjcEnvs = cjcEnvs.concat(getThirdTimeLibPath()) + separator;
+        cjcEnvs = cjcEnvs.concat(getRuntimePath(sdkPath)) + separator;
+        cjcEnvs = cjcEnvs.concat(getCjcpath(sdkPath)) + separator;
+        cjcEnvs = cjcEnvs.concat(getToolspath(sdkPath)) + separator;
+        cjcEnvs = cjcEnvs.concat(getCjOhosDllPath(sdkPath)) + separator;
+        cjcEnvs = cjcEnvs.concat(getPreviewCjLibRoot(previewerPath)) + separator;
+        cjcEnvs = cjcEnvs.concat(getPreviewerLibPath(previewerPath)) + separator;
+        cjcEnvs = cjcEnvs.concat(getMingw64Path(sdkPath)) + separator;
+        cjcEnvs = cjcEnvs.concat(getDebuggerpath(sdkPath)) + separator;
+        cjcEnvs = cjcEnvs.concat(getThirdTimeBinPath(sdkPath)) + separator;
+        cjcEnvs = cjcEnvs.concat(getThirdTimeLibPath(sdkPath)) + separator;
         return cjcEnvs;
     }
 
     public static String getRuntimePath() {
+        return getRuntimePath(cjSdkPath);
+    }
+
+    /**
+     * get runtime path with the given sdk path
+     *
+     * @param sdkPath sdk path
+     * @return string
+     */
+    public static String getRuntimePath(String sdkPath) {
         if (SystemInfo.isWindows) {
-            return String.valueOf(Path.of(cjSdkPath, RUNTIMEPATH));
+            return String.valueOf(Path.of(sdkPath, RUNTIMEPATH));
         } else if (SystemInfo.isMac) {
-            return Path.of(cjSdkPath, MAC_X86_RUNTIME_PATH) + ":" + Path.of(cjSdkPath, MAC_AARCH64_RUNTIME_PATH) + ":"
-                + Path.of(cjSdkPath, MAC_TOOLS_LIB_PATH);
+            return Path.of(sdkPath, MAC_X86_RUNTIME_PATH) + ":" + Path.of(sdkPath, MAC_AARCH64_RUNTIME_PATH) + ":"
+                + Path.of(sdkPath, MAC_TOOLS_LIB_PATH);
         } else {
-            return String.valueOf(Path.of(cjSdkPath, LINUX_RUNTIME_PATH));
+            return String.valueOf(Path.of(sdkPath, LINUX_RUNTIME_PATH));
         }
     }
 
-    private static String getCjcpath() {
-        return String.valueOf(Path.of(cjSdkPath, CJCPATH));
+    private static String getCjcpath(String sdkPath) {
+        return String.valueOf(Path.of(sdkPath, CJCPATH));
     }
 
-    private static String getToolspath() {
-        return String.valueOf(Path.of(cjSdkPath, TOOLSPATH));
+    private static String getToolspath(String sdkPath) {
+        return String.valueOf(Path.of(sdkPath, TOOLSPATH));
     }
 
-    private static String getDebuggerpath() {
-        return String.valueOf(Path.of(cjSdkPath, DEBUGGERPATH));
+    private static String getDebuggerpath(String sdkPath) {
+        return String.valueOf(Path.of(sdkPath, DEBUGGERPATH));
     }
 
-    private static String getPreviewCjLibRoot() {
-        return String.valueOf(Path.of(previewerSdkPath, PREVIEWCJLIB));
+    private static String getPreviewCjLibRoot(String previewerPath) {
+        return String.valueOf(Path.of(previewerPath, PREVIEWCJLIB));
     }
 
-    private static String getPreviewerLibPath() {
-        return String.valueOf(Path.of(previewerSdkPath, PREVIEWERLIB));
+    private static String getPreviewerLibPath(String previewerPath) {
+        return String.valueOf(Path.of(previewerPath, PREVIEWERLIB));
     }
 
-    private static String getThirdTimeBinPath() {
-        return String.valueOf(Path.of(cjSdkPath, THRIDPARTLLVMBINPATH));
+    private static String getThirdTimeBinPath(String sdkPath) {
+        return String.valueOf(Path.of(sdkPath, THRIDPARTLLVMBINPATH));
     }
 
     /**
@@ -183,14 +204,18 @@ public class CangjieCompileArg {
      * @return string
      */
     public static String getThirdTimeLibPath() {
-        return String.valueOf(Path.of(cjSdkPath, THRIDPARTLLVMLIBPATH));
+        return getThirdTimeLibPath(cjSdkPath);
     }
 
-    private static String getMingw64Path() {
-        return String.valueOf(Path.of(cjSdkPath, MINGW64));
+    private static String getThirdTimeLibPath(String sdkPath) {
+        return String.valueOf(Path.of(sdkPath, THRIDPARTLLVMLIBPATH));
     }
 
-    private static String getCjOhosDllPath() {
-        return String.valueOf(Path.of(cjSdkPath, "build", "ohos"));
+    private static String getMingw64Path(String sdkPath) {
+        return String.valueOf(Path.of(sdkPath, MINGW64));
+    }
+
+    private static String getCjOhosDllPath(String sdkPath) {
+        return String.valueOf(Path.of(sdkPath, "build", "ohos"));
     }
 }

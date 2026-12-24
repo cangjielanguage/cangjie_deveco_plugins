@@ -206,9 +206,7 @@ public class CjlintCodeCheckCmd extends CodeCheckCmd {
             return;
         }
         Optional<String> compilerPathOptional = PathUtils.getCompilerPath(project);
-        if ("".equals(CangjieCompileArg.getCjSdkPath())) {
-            CangjieCompileArg.initCjSdkPath(project);
-        }
+        CangjieCompileArg.initCjSdkPath(project);
         resultList.clear();
         try {
             // 仓颉规则配置通过可以通过工程根目录下自定义cjlint_rule_list.json和exclude_lists.json来替换默认规则

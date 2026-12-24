@@ -184,9 +184,7 @@ public class CangjieCodeStylePanel extends CodeStyleAbstractPanel {
             // Step 2: Write cjfmt config to toml file
             CangjieCodeStyleSettings settings = getSettings().getCustomSettings(CangjieCodeStyleSettings.class);
             CangjieCodeStyleSettings.writeConfigToFile(settings, FormatUtils.getCjfmtConfigPath(project));
-            if (StringUtils.isBlank(CangjieCompileArg.getCjSdkPath())) {
-                CangjieCompileArg.initCjSdkPath(project);
-            }
+            CangjieCompileArg.initCjSdkPath(project);
             // Step 3: Perform logic processing on the file content
             Optional<ExecuteResult> executeResult =
                 ReformatCodeService.getInstance(project).reformatCode(virtualFile, project);

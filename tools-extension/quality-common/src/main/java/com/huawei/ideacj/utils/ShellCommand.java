@@ -88,7 +88,7 @@ public class ShellCommand {
                 .put(X86_64_MACRO_LIBS, PathUtils.getX86MacroLibsPath(cangjieSdkPathOptional.get()));
         } else {
             path = MAC_PATH;
-            String runtimePath = getRuntimePath();
+            String runtimePath = getRuntimePath(cangjieSdkPathOptional.get());
             processBuilder.environment().put(DYLD_LIBRARY_PATH, runtimePath);
             processBuilder.environment().put(DYLD_FALLBACK_LIBRARY_PATH, runtimePath);
             processBuilder.environment().put(AARCH64_LIBS, PathUtils.getAarchLibPath(cangjieSdkPathOptional.get()));
@@ -97,7 +97,7 @@ public class ShellCommand {
         }
         Map<String, String> env = processBuilder.environment();
         String pathEnv = env.get(path);
-        String cjcEnvs = CangjieCompileArg.getCjcEnvs();
+        String cjcEnvs = CangjieCompileArg.getCjcEnvs(cangjieSdkPathOptional.get(), PathUtils.getPrePath(project));
         String totalEnv = cjcEnvs.concat(pathEnv);
         processBuilder.environment().put(path, totalEnv);
         processBuilder.command(command);
