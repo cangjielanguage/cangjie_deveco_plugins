@@ -12,6 +12,7 @@ import static com.huawei.cangjie.testframework.utils.Constant.EXECUTE_CLASS_END;
 import static com.huawei.deveco.projectmgmt.ohos.template.utils.XmlUtil.createSAXParser;
 import static com.huawei.deveco.projectmgmt.ohos.template.utils.XmlUtil.stripBom;
 
+import com.huawei.cangjie.projectmgmt.utils.CangjieHdcPaths;
 import com.huawei.cangjie.testframework.CangjieTestListener;
 import com.huawei.cangjie.testframework.configuration.CangjieTestRunConfiguration;
 import com.huawei.cangjie.testframework.utils.TestUtil;
@@ -320,15 +321,18 @@ public class CangjieTestResultParser extends CallBackReceiver {
                 }
             }
             // receive test reports to local
-            String recvCommand = String.format(Locale.ENGLISH, "file recv %s %s", testReportsPath,
-                    outputReportPath.toAbsolutePath().normalize());
-            String recvResult = device.getClient().sendSyncCommand(recvCommand, 0);
+            String recvResult = device.getClient().sendSyncCommand(
+                    CangjieHdcPaths.receiveCommand(testReportsPath,
+                            outputReportPath.toAbsolutePath().normalize().toString()), 0);
             LOG.info(String.format(Locale.ENGLISH, "recvResult: %s", recvResult));
             // remove test reports in device
             // Report retention is owned by the test runner on the device.
             if (CangjieDeviceOutputGuard.isTransferFinished(recvResult)) {
                 outputReportXmlPath = outputReportPath.resolve(Paths.get(testReportsPath).getFileName()).toString();
             }
+        } catch (IllegalArgumentException e) {
+            LOG.warn("Invalid path to receive test reports: " + e.getMessage());
+            return;
         } catch (TimeoutException e) {
             LOG.warn("recv test reports time out.");
         }
@@ -377,9 +381,16 @@ public class CangjieTestResultParser extends CallBackReceiver {
             CangjieDeviceOutputGuard.CoveragePaths coveragePaths = new CangjieDeviceOutputGuard.CoveragePaths(
                     testPath, testCoverageOutputPath, buildCoverageOutputPath, stagingParent);
             boolean isImported = CangjieDeviceOutputGuard.receiveAndImportCoverage(gcdaPathInDevice, coveragePaths,
-                    (devicePath, localDirectory) -> device.getClient().sendSyncCommand(
-                            String.format(Locale.ENGLISH, "file recv %s %s", devicePath,
-                                    localDirectory.toAbsolutePath().normalize()), 0));
+                    (devicePath, localDirectory) -> {
+                        try {
+                            return device.getClient().sendSyncCommand(
+                                    CangjieHdcPaths.receiveCommand(devicePath,
+                                            localDirectory.toAbsolutePath().normalize().toString()), 0);
+                        } catch (IllegalArgumentException e) {
+                            LOG.warn("Invalid path to receive gcda folder: " + e.getMessage());
+                            return "";
+                        }
+                    });
             if (!isImported) {
                 LOG.warn("recv gcda folder failed, the received data is kept in " + stagingParent + ".");
                 return;
