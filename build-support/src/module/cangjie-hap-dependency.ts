@@ -28,7 +28,13 @@ import {
 } from '../constants/constants';
 import {checkIsValid, getCjpmConfigPath, replaceWithEnv} from '../utils/common-utils';
 import {TOML} from '../utils/toml/toml-export';
-import {createDir, linkFile} from '../utils/cangjie-file-util';
+import {
+  createDir,
+  dependencyOutputDir,
+  isDependencyInput,
+  isDependencyLibrary,
+  linkFile
+} from '../utils/cangjie-file-util';
 import {getTargetByAbi} from '../enums/cangjie-cpu-abi-enum';
 
 /**
@@ -49,9 +55,12 @@ export class CangjieHapDependency {
 
   private readonly dependsEnv: any = {};
 
-  constructor(abi: string, dependsEnv: any) {
+  private readonly dependencyRoots: string[];
+
+  constructor(abi: string, dependsEnv: any, dependencyRoots: string[]) {
     this.abi = abi;
     this.dependsEnv = dependsEnv;
+    this.dependencyRoots = dependencyRoots;
   }
 
   public getTargetRequires(moduleTomlData: any, workspacePath: string, excludeFiles: string[]): void {
@@ -150,6 +159,9 @@ export class CangjieHapDependency {
     if (!fs.existsSync(tomlPath)) {
       return;
     }
+    if (!isDependencyInput(tomlPath, this.dependencyRoots)) {
+      throw new Error('Dependency toml path is not allowed: ' + tomlPath);
+    }
     const data = fs.readFileSync(tomlPath, 'utf8');
     let tomlData = {} as any;
     try {
@@ -238,25 +250,30 @@ export class CangjieHapDependency {
 
   private async copyLibFiles(file: string, buildOutputDir: string, dirName: string,
     isHarModule: boolean): Promise<void> {
+    if (!isDependencyLibrary(file, this.dependencyRoots)) {
+      throw new Error('Dependency path is not allowed: ' + file);
+    }
     const fileName = path.basename(file);
     if (fs.statSync(file).isDirectory()) {
       const childFiles = fs.readdirSync(file);
       for (const childFile1 of
-        childFiles.filter((childFile) => childFile.endsWith('.so') || childFile.endsWith('.cjo'))) {
+        childFiles.filter((childFile) => childFile.endsWith('.so') || (isHarModule && childFile.endsWith('.cjo')))) {
+        const childPath = path.join(file, childFile1);
+        if (!isDependencyLibrary(childPath, this.dependencyRoots) || !fs.statSync(childPath).isFile()) {
+          continue;
+        }
         if (childFile1.endsWith('.so')) {
-          await linkFile(path.join(file, childFile1), path.join(buildOutputDir, path.basename(childFile1)));
-        } else if (isHarModule) {
-          const fileDir = path.join(buildOutputDir, fileName);
-          await linkFile(path.join(file, childFile1), path.join(fileDir, path.basename(childFile1)));
+          await linkFile(childPath, path.join(buildOutputDir, childFile1));
         } else {
-          // do nothing
+          const fileDir = dependencyOutputDir(buildOutputDir, fileName);
+          await linkFile(childPath, path.join(fileDir, childFile1));
         }
       }
     } else {
       if (file.endsWith('.so')) {
         await linkFile(file, path.join(buildOutputDir, fileName));
-      } else if (isHarModule) {
-        const fileDir = path.join(buildOutputDir, dirName);
+      } else if (isHarModule && file.endsWith('.cjo')) {
+        const fileDir = dependencyOutputDir(buildOutputDir, dirName);
         await linkFile(file, path.join(fileDir, fileName));
       } else {
         // do nothing

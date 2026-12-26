@@ -401,7 +401,56 @@ export async function linkFile(srcFile: string, destFile: string): Promise<void>
   }
 }
 
-export async function copySpecifiedFiles(files: string[], srcPath: string, destPath: string): Promise<void> {
+export function isDependencyInput(candidate: string, roots: string[]): boolean {
+  try {
+    if (!checkIsValid(candidate) || !Array.isArray(roots)) {
+      return false;
+    }
+    const candidateStat = fs.statSync(candidate);
+    if (!candidateStat.isFile() && !candidateStat.isDirectory()) {
+      return false;
+    }
+    const candidateReal = fs.realpathSync(candidate);
+    return roots.some((root) => {
+      try {
+        if (!checkIsValid(root)) {
+          return false;
+        }
+        if (!fs.statSync(root).isDirectory()) {
+          return false;
+        }
+        const rootReal = fs.realpathSync(root);
+        const rel = path.relative(rootReal, candidateReal);
+        return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
+export function isDependencyLibrary(file: string, roots: string[]): boolean {
+  if (!isDependencyInput(file, roots)) {
+    return false;
+  }
+  if (!fs.lstatSync(file).isSymbolicLink() || fs.statSync(file).isDirectory()) {
+    return true;
+  }
+  const target = fs.realpathSync(file);
+  return file.endsWith('.so') ? /\.so(?:\.\d+)*$/.test(target) : target.endsWith('.cjo');
+}
+
+export function dependencyOutputDir(root: string, name: string): string {
+  const dir = path.join(root, name);
+  const resolved = fs.existsSync(dir) ? fs.realpathSync(dir) : dir;
+  checkOutputPath(root, resolved);
+  return resolved;
+}
+
+export async function copySpecifiedFiles(files: string[], srcPath: string, destPath: string,
+  sourceRoot = srcPath): Promise<void> {
   if (srcPath === undefined || !fs.existsSync(srcPath) || files.length === 0) {
     return;
   }
@@ -409,7 +458,8 @@ export async function copySpecifiedFiles(files: string[], srcPath: string, destP
     const libSo = path.resolve(srcPath, file);
     // A whitelist entry only collects a file below srcPath, never a file from another directory.
     const rel = path.relative(srcPath, libSo);
-    if (!rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) || !fs.existsSync(libSo)) {
+    if (!rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) || !fs.existsSync(libSo) ||
+      !isDependencyInput(libSo, [sourceRoot]) || !fs.statSync(libSo).isFile()) {
       continue;
     }
     const destFile = path.resolve(destPath, file);

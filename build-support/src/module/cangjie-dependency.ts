@@ -32,6 +32,9 @@ import {TOML} from '../utils/toml/toml-export';
 import {
   copySpecifiedFiles,
   createDir,
+  dependencyOutputDir,
+  isDependencyInput,
+  isDependencyLibrary,
   linkFile,
   readModuleConfigTomlName,
   walkSyncWithFilter
@@ -64,14 +67,18 @@ export class CangjieDependency {
 
   private readonly targetTaskService: TargetTaskService;
 
+  private readonly dependencyRoots: string[];
+
   private dependenciesMap: Map<string, string[]> = new Map();
 
   private demandPackages: string[] = [];
 
-  constructor(abi: string, dependsEnv: NodeJS.ProcessEnv, targetTaskService: TargetTaskService) {
+  constructor(abi: string, dependsEnv: NodeJS.ProcessEnv, targetTaskService: TargetTaskService,
+    dependencyRoots: string[]) {
     this.abi = abi;
     this.dependsEnv = dependsEnv;
     this.targetTaskService = targetTaskService;
+    this.dependencyRoots = dependencyRoots;
     this.demandPackages = this.initDemandSrcPackages();
   }
 
@@ -181,6 +188,9 @@ export class CangjieDependency {
     if (!fs.existsSync(tomlPath)) {
       return;
     }
+    if (!isDependencyInput(tomlPath, this.dependencyRoots)) {
+      throw new Error('Dependency toml path is not allowed: ' + tomlPath);
+    }
     const data = fs.readFileSync(tomlPath, 'utf8');
     let tomlData = {} as any;
     try {
@@ -284,18 +294,25 @@ export class CangjieDependency {
 
   private async copyLibFiles(file: string, buildOutputDir: string, dirName: string,
     isHarModule: boolean): Promise<void> {
+    if (!isDependencyLibrary(file, this.dependencyRoots)) {
+      throw new Error('Dependency path is not allowed: ' + file);
+    }
     const fileName = path.basename(file);
     if (fs.statSync(file).isDirectory()) {
       const childFiles = fs.readdirSync(file);
-      const soFilterLibs = childFiles.filter((childFile) => childFile.endsWith('.so'));
-      for (const childFile1 of soFilterLibs) {
-        await linkFile(path.join(file, childFile1), path.join(buildOutputDir, path.basename(childFile1)));
+      const filterLibs = childFiles.filter((childFile) => childFile.endsWith('.so'));
+      for (const childFile1 of filterLibs) {
+        const childPath = path.join(file, childFile1);
+        if (!isDependencyLibrary(childPath, this.dependencyRoots) || !fs.statSync(childPath).isFile()) {
+          continue;
+        }
+        await linkFile(childPath, path.join(buildOutputDir, childFile1));
       }
     } else {
       if (file.endsWith('.so')) {
         await linkFile(file, path.join(buildOutputDir, fileName));
-      } else if (isHarModule) {
-        const fileDir = path.join(buildOutputDir, dirName);
+      } else if (isHarModule && file.endsWith('.cjo')) {
+        const fileDir = dependencyOutputDir(buildOutputDir, dirName);
         await linkFile(file, path.join(fileDir, fileName));
       } else {
         // do nothing

@@ -152,8 +152,9 @@ function createHarProject() {
   return {root, moduleA, moduleB, srcA, release, macro, libs};
 }
 
-function harCollector() {
-  const collector = new CangjieDependency('arm64-v8a', {}, undefined);
+function harCollector(project) {
+  const collector = new CangjieDependency('arm64-v8a', {}, undefined,
+    [path.join(project.root, 'project')]);
   collector.srcFilterHarPaths = [];
   collector.binFilterHarPaths = [];
   collector.packageName = 'moduleA';
@@ -402,8 +403,16 @@ async function main() {
       const srcDir = path.join(moduleA, CJ);
       const escapingEntry = path.relative(srcDir, path.join(moduleB, CJ, ABI));
       assert.equal(path.resolve(srcDir, escapingEntry), path.join(moduleB, CJ, ABI));
-      await copySpecifiedFiles(['pkg1/a.cjo', escapingEntry, 'missing.cjo'], srcDir, dest);
+      const linkedEntry = path.join('linked_dir', ABI);
+      await copySpecifiedFiles(['pkg1/a.cjo', escapingEntry, linkedEntry, 'missing.cjo'], srcDir, dest);
       assert.deepEqual(walkSync(dest), [path.join('pkg1', 'a.cjo')]);
+      const sdkLink = path.join(srcDir, 'sdk_libs');
+      write(path.join(moduleA, 'runtime', 'libstd.so'), 'std');
+      linkDirectory(path.join(moduleA, 'runtime'), sdkLink);
+      const sdkEntry = path.join('sdk_libs', 'libstd.so');
+      await copySpecifiedFiles([sdkEntry], srcDir, dest, moduleA);
+      assert.equal(fs.readFileSync(path.join(dest, sdkEntry), 'utf8'), 'std');
+      removeLink(sdkLink);
       // Without the boundary the escaping entry would be written to destPath/escapingEntry, i.e. outside the module.
       assert.equal(fs.existsSync(path.resolve(dest, escapingEntry)), false);
       assert.deepEqual(fs.readdirSync(root), ['project']);
@@ -420,7 +429,7 @@ async function main() {
     const project = createHarProject();
     try {
       const siblingBefore = digest(project.moduleB);
-      await collectBuildOutput(harCollector(), project, true);
+      await collectBuildOutput(harCollector(project), project, true);
       // .so and .cjo of the included packages go to cjbins/<package>, macro cjo through the whitelist, declared
       // prebuilt libraries stay as before; .cached, packages that are not included and other file types are dropped.
       assert.deepEqual(collected(project), NON_FLAT_HAR);
@@ -447,7 +456,7 @@ async function main() {
         linkDirectory(siblingRelease, linkedBuild);
         linkDirectory(siblingRelease, linkedMacro);
         const siblingBefore = digest(project.moduleB);
-        await collectBuildOutput(harCollector(), project, true);
+        await collectBuildOutput(harCollector(project), project, true);
         // Without the boundary the sibling artifacts would be collected as cjbins/dep1/linked/moduleB/*.
         assert.deepEqual(collected(project), NON_FLAT_HAR);
         assert.equal(digest(project.moduleB), siblingBefore);
@@ -471,7 +480,10 @@ async function main() {
       write(path.join(siblingRelease, 'moduleB', 'moduleB.cjo'), 'moduleB cjo');
       linkDirectory(siblingRelease, linkedBuild);
       const siblingBefore = digest(project.moduleB);
-      for (const collector of [harCollector(), new CangjieHapDependency('arm64-v8a', {})]) {
+      for (const collector of [
+        harCollector(project),
+        new CangjieHapDependency('arm64-v8a', {}, [path.join(project.root, 'project')])
+      ]) {
         await collectBuildOutput(collector, project, false);
         assert.deepEqual(collected(project), ['libmoduleA.so', 'libnative.so', 'loose.so']);
       }
@@ -481,6 +493,74 @@ async function main() {
       fs.rmSync(project.root, {recursive: true, force: true});
     }
   });
+
+  for (const [name, createCollector] of [
+    ['CangjieDependency', (project) => new CangjieDependency('arm64-v8a', {}, undefined, [project.moduleA])],
+    ['CangjieHapDependency', (project) => new CangjieHapDependency('arm64-v8a', {}, [project.moduleA])]
+  ]) {
+    await test(`${name} doCopyDependencies keeps approved .so files and rejects other roots and directory links`,
+      async () => {
+        const project = createProject();
+        const out = path.join(project.moduleA, 'build', 'deps-output');
+        const approved = path.join(project.moduleA, 'libs', 'libapproved.so');
+        const outsideDir = path.join(project.moduleB, 'libs');
+        const outside = path.join(outsideDir, 'liboutside.so');
+        const linkedDir = path.join(project.moduleA, 'linked_libs');
+        try {
+          fs.mkdirSync(out, {recursive: true});
+          write(approved, 'approved');
+          write(outside, 'outside');
+          linkDirectory(outsideDir, linkedDir);
+
+          const collectorWith = (files) => {
+            const collector = createCollector(project);
+            collector.dependenciesMap.set('approved', files);
+            return collector;
+          };
+
+          await collectorWith([approved]).doCopyDependencies(out, false);
+          assert.deepEqual(walkSync(out), ['libapproved.so']);
+
+          for (const files of [[outside], [linkedDir]]) {
+            await assert.rejects(collectorWith(files).doCopyDependencies(out, false),
+              /Dependency path is not allowed/);
+            assert.deepEqual(walkSync(out), ['libapproved.so']);
+          }
+
+          const cjo = path.join(outsideDir, 'approved.cjo');
+          const target = path.join(out, 'actual');
+          const link = path.join(out, 'approved');
+          write(cjo, 'approved module');
+          const collector = collectorWith([cjo]);
+          collector.dependencyRoots.push(project.moduleB);
+          linkDirectory(outsideDir, link);
+          await assert.rejects(collector.doCopyDependencies(out, true), INVALID);
+          removeLink(link);
+          fs.mkdirSync(target);
+          linkDirectory(target, link);
+          await collector.doCopyDependencies(out, true);
+          assert.equal(fs.readFileSync(path.join(target, 'approved.cjo'), 'utf8'), 'approved module');
+          removeLink(link);
+
+          const version = approved + '.1';
+          write(version, 'versioned');
+          try {
+            fs.symlinkSync(version, path.join(path.dirname(approved), 'libalias.so'), 'file');
+          } catch (e) {
+            if (e.code !== 'EPERM') {
+              throw e;
+            }
+            skipped.push(name + ' versioned file link requires symlink privileges');
+            return;
+          }
+          await collectorWith([path.dirname(approved)]).doCopyDependencies(out, false);
+          assert.equal(fs.readFileSync(path.join(out, 'libalias.so'), 'utf8'), 'versioned');
+        } finally {
+          removeLink(linkedDir);
+          fs.rmSync(project.root, {recursive: true, force: true});
+        }
+      });
+  }
 }
 
 main().then(() => {
