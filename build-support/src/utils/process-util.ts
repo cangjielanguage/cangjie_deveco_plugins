@@ -24,6 +24,50 @@ import path from 'path';
 import {checkIsValid, killProcessAndChildren} from './common-utils';
 import {CangjieLogger} from '../log/cangjie-logger';
 
+const ESC = '\x1b';
+const COMPILER_STYLE = new RegExp(`${ESC}\\[[0-9;]*m`, 'g');
+
+function escapeLogField(text: string, location = false): string {
+  const escaped = text.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ch => {
+    if (location && ch === '\t') {
+      return ch;
+    }
+    if (ch === '\n' || ch === '\r') {
+      return ch === '\n' ? '\\n' : '\\r';
+    }
+    return `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`;
+  });
+
+  // The IDE looks up the path verbatim, including tabs and literal marker text.
+  return location ? escaped : escaped.replace(/\[Error Detail]/g, '\\u005bError Detail]');
+}
+
+function formatDiagnostics(text: string): string {
+  // Remove compiler styling before adding our own color and folding markers.
+  const lines = text.replace(COMPILER_STYLE, '').split(/(\r?\r?\n)/);
+  const output: string[] = [];
+  let inLocation = false;
+  let inMessage = false;
+  for (let i = 0; i < lines.length; i += 2) {
+    const separator = i === 0 ? '' : lines[i - 1];
+
+    const location = /^\s*==>/.test(lines[i]);
+    const line = escapeLogField(lines[i], location);
+    const header = /^(?:error|warning|note|help|\s*#\s*(?:note|help)):/.test(line);
+    const source = /^\s*(?:\d+\s*)?\|/.test(line);
+    const summary = /^\d+ (?:errors?|warnings?) generated,/.test(line);
+    const continuation: boolean = inMessage && !!line && !location && !header && !source && !summary;
+    const embedded: boolean = inLocation || continuation;
+    output.push(embedded ? escapeLogField(separator) : separator);
+    output.push(!embedded && /^\s*>/.test(line) ? `| ${line}` : line);
+
+    // A filename can span physical lines. Only its trailing line/column ends the location.
+    inLocation = (inLocation || location) && !/:\d+(?::\d+)?:?\s*$/.test(line);
+    inMessage = !inLocation && (header || continuation);
+  }
+  return output.join('');
+}
+
 /**
  * Tool class for executing commands.
  *
@@ -53,11 +97,12 @@ export class ProcessUtil {
 
   private static makeError(stdout: string, stderr: string, errorObj: any, exitCode: number | null, command: string,
     escapedCommand: string): any {
-    const spawnMessage = exitCode !== undefined ? `Command failed with exit code ${exitCode}: ${command}` :
-      `failed: ${command}`;
+    const safeCommand = escapeLogField(command);
+    const spawnMessage = exitCode === undefined ? `failed: ${safeCommand}` :
+      `Command failed with exit code ${exitCode}: ${safeCommand}`;
     const isError = Object.prototype.toString.call(errorObj) === '[object Error]';
     const shortMessage = isError ? `${spawnMessage}\n${errorObj.message}` : spawnMessage;
-    const message = [shortMessage, stderr, stdout].filter(Boolean).join('\n');
+    const message = [shortMessage, stderr, escapeLogField(stdout)].filter(Boolean).join('\n');
     let error = errorObj;
     if (isError) {
       error.originalMessage = error.message;
@@ -92,7 +137,7 @@ export class ProcessUtil {
       const spawnChildProcess = spawn(command[0], command.slice(1), mergedOptions);
       spawnChildProcess.stdout?.on('data', (data) => {
         const stdoutStr = iconv.decode(<Buffer>data, this._ohosCharset);
-        this._log.debug(stdoutStr);
+        this._log.debug(escapeLogField(stdoutStr));
         result.stdout += stdoutStr;
       });
       spawnChildProcess.stderr?.on('data', (data) => {
@@ -169,11 +214,11 @@ export class ProcessUtil {
       // Process sensitive information such as the password.
       const regex = /(?<pwdKeyName>-keystorePwd|-keyPwd) \S+/g;
       const command = e.command?.replace(regex, '$<pwdKeyName> ***');
-      this._log.debug(`ERROR: command = ${command}`);
+      this._log.debug(`ERROR: command = ${escapeLogField(command ?? '')}`);
       this._log._buildError(combine === LogCombineType.IGNORE ? `${this._errLog}${os.EOL}${e.message}` :
         `${this._errLog}${os.EOL}${e.stderr}`);
     } else {
-      this._log._buildError(`${this._errLog}${os.EOL}${e.message}`);
+      this._log._buildError(`${this._errLog}${os.EOL}${escapeLogField(e.message ?? '')}`);
     }
     this._log._detail(this._solution);
     this._log._printErrorAndExit(this._moduleName);
@@ -238,20 +283,20 @@ export class ProcessUtil {
       if (reg.test(result.stdout)) {
         result.stdout = result.stdout.replace(reg, '');
       }
-      this._log.warn(`Cangjie ${result.stdout}`);
+      this._log.warn(`Cangjie ${escapeLogField(result.stdout)}`);
     }
   }
 
   private processStderr(result: ExecuteResult, filterMsgs?: RegExp[]): void {
     if (result.errBuffer.length > 0) {
-      const stderr = this.decodeStderr(result.errBuffer);
-      let error = stderr.replace(/^error(?:\x1b\[0m)?:/gm, '\x1b[31merror\x1b[0m:');
-      error = this.extractErrors(error);
+      let stderr = this.decodeStderr(result.errBuffer);
 
+      // Existing warning filters match the compiler's original SGR sequences.
       filterMsgs?.forEach(item => {
-        error = error.replace(item, '');
+        stderr = stderr.replace(item, '');
       });
-      result.stderr = error.trim();
+      const error = formatDiagnostics(stderr).replace(/^error:/gm, '\x1b[31merror\x1b[0m:');
+      result.stderr = this.extractErrors(error).trim();
     }
   }
 
@@ -260,7 +305,8 @@ export class ProcessUtil {
     // 1. (\x1b\[31merror\x1b\[0m:): 匹配错误开头（红色"error"文本）
     // 2. ([\s\S]*?): 非贪婪匹配任意字符（包括换行）
     // 3. (?=\r\r\n\r\r\n|\x1b\[31merror\x1b\[0m:|$): 前瞻断言，匹配结束条件
-    const errorRegex = /(?<errorItem>\x1b\[31merror\x1b\[0m:[\s\S]*?)(?=\r?\r?\n\r?\r?\n|\x1b\[31merror\x1b\[0m:|$)/g;
+    const start = `${ESC}\\[31merror${ESC}\\[0m:`;
+    const errorRegex = new RegExp(`(?<errorItem>${start}[\\s\\S]*?)(?=\\r?\\r?\\n\\r?\\r?\\n|${start}|$)`, 'g');
     const errors: string[] = [];
     let match;
     let lastIndex = 0;
