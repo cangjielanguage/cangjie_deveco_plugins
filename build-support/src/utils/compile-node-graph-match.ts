@@ -275,7 +275,8 @@ export class CompileNodeGraphMatch {
   }
 
   private initTomlDependenciesTree(projectModel: ProjectModel, allModules: ModuleModel[]): void {
-    configOhModulesEnv(projectModel, this.dependsEnv);
+    // TOML placeholders stay in this map and are never exported to a child process.
+    configOhModulesEnv(projectModel, this.dependsEnv, undefined, true);
     for (const moduleItem of allModules) {
       const moduleName = moduleItem.getName();
       const targetNames = new Set<string>();

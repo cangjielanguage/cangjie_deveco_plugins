@@ -96,7 +96,9 @@ function localModule(name, {hap = false} = {}) {
 }
 
 const RESERVED = ['path', 'home', 'userprofile', 'comspec', 'temp', 'cangjie_home', 'deveco_cangjie_home',
-  'ld_library_path', 'dyld_fallback_library_path', 'node_options', 'java_tool_options', 'bash_env'];
+  'ld_library_path', 'dyld_fallback_library_path', 'node_options', 'java_tool_options', 'bash_env',
+  'pythonpath', 'pythonhome', 'openssl_conf', 'gradle_opts', 'git_ssh', 'git_ssh_command', 'zdotdir', 'cdpath',
+  'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'ohpm_home', 'java_home', 'jdk_java_options', 'cjpm_config'];
 
 let passed = 0;
 let failed = 0;
@@ -208,6 +210,9 @@ async function main() {
     assert.equal(isDependencyKey('legal_dep', {}), true);
     assert.equal(isDependencyKey('legal_dep', {LEGAL_DEP: '/x'}), false);
     assert.equal(isDependencyKey('legal_dep', {}, {Legal_Dep: '/y'}), false);
+    RESERVED.concat('PYTHONPATH', 'Java_Home').forEach(key => assert.equal(isDependencyKey(key, {}), false, key));
+    ['python_path_lib', 'java_home_ext', 'http_proxy_dep', 'my_cdpath', 'jdk_java_options_dep',
+      'cjpm_configuration', 'gradle_opts_dep'].forEach((key) => assert.equal(isDependencyKey(key, {}), true, key));
   });
 
   await test('the compile task reserves its build env for the dependency keys it merges', () => {
@@ -215,6 +220,27 @@ async function main() {
     assert.match(source, /this\.configDependsEnv\(cangjiePathImpl, commonCmdEnv\)/);
     assert.match(source, /configOhModulesEnv\(this\.projectModel, env, reservedEnv\)/);
     assert.match(source, /\{\.\.\.commonCmdEnv, \.\.\.dependsEnv\}/);
+    assert.match(source, /copyResultFile\(cangjiePathImpl, dependencyPaths, tomlName\)/);
+  });
+
+  await test('TOML placeholders retain their paths without exporting tool or build keys', () => {
+    freshProject();
+    const javaHome = process.env.JAVA_HOME;
+    delete process.env.JAVA_HOME;
+    try {
+      const javaPath = ohpm('java-home');
+      modules = [localModule('override-compile-option')];
+      const env = {};
+      configOhModulesEnv(projectModel, env, {OVERRIDE_COMPILE_OPTION: 'configured'});
+      const paths = {...env};
+      configOhModulesEnv(projectModel, paths, undefined, true);
+      assert.deepEqual(paths, {java_home: javaPath, override_compile_option: modules[0].dir});
+      assert.deepEqual(env, {});
+    } finally {
+      if (javaHome !== undefined) {
+        process.env.JAVA_HOME = javaHome;
+      }
+    }
   });
 }
 

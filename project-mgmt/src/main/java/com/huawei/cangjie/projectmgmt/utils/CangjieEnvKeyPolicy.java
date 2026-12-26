@@ -34,6 +34,11 @@ public final class CangjieEnvKeyPolicy {
         "PATH|HOME|USERPROFILE|SHELL|COMSPEC|PATHEXT|TEMP|TMP|TMPDIR|BASH_ENV|ENV|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS"
             + "|(?:LD|DYLD|DEVECO|NODE|CANGJIE)_.*");
 
+    // These names are valid dependency placeholders, but must not configure tools run by the IDE.
+    private static final Pattern TOOL_KEY = Pattern.compile(
+        "PYTHONPATH|PYTHONHOME|OPENSSL_CONF|GRADLE_OPTS|GIT_SSH|GIT_SSH_COMMAND|ZDOTDIR|CDPATH"
+            + "|HTTP_PROXY|HTTPS_PROXY|NO_PROXY|ALL_PROXY|OHPM_HOME|JAVA_HOME|JDK_JAVA_OPTIONS|CJPM_CONFIG");
+
     private static final Pattern IDENTIFIER_KEY = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
 
     private CangjieEnvKeyPolicy() {
@@ -46,7 +51,8 @@ public final class CangjieEnvKeyPolicy {
      * @return true when the key, in any letter case, is a reserved host or SDK key
      */
     public static boolean isReservedKey(String key) {
-        return RESERVED_KEY.matcher(key.toUpperCase(Locale.ROOT)).matches();
+        String upper = key.toUpperCase(Locale.ROOT);
+        return RESERVED_KEY.matcher(upper).matches() || TOOL_KEY.matcher(upper).matches();
     }
 
     /**
@@ -70,7 +76,9 @@ public final class CangjieEnvKeyPolicy {
      *         nor {@code hostKeys}
      */
     public static boolean isDependencyKey(String key, Map<String, String> env, Collection<String> hostKeys) {
-        return IDENTIFIER_KEY.matcher(key).matches() && !isReservedKey(key)
+        // CJPM_CONFIG is also read by the IDE itself to locate the package cache.
+        return IDENTIFIER_KEY.matcher(key).matches() && !RESERVED_KEY.matcher(key.toUpperCase(Locale.ROOT)).matches()
+            && !"CJPM_CONFIG".equalsIgnoreCase(key)
             && !containsIgnoreCase(hostKeys, key) && !containsIgnoreCase(env.keySet(), key);
     }
 
@@ -85,7 +93,8 @@ public final class CangjieEnvKeyPolicy {
     public static void mergeProjectEnvs(Map<String, String> target, Map<String, String> projectEnvs,
         Set<String> dependencyEnvKeys) {
         projectEnvs.forEach((key, value) -> {
-            if (dependencyEnvKeys.contains(key) && containsIgnoreCase(target.keySet(), key)) {
+            if (containsIgnoreCase(dependencyEnvKeys, key)
+                && (isReservedKey(key) || containsIgnoreCase(target.keySet(), key))) {
                 return;
             }
             target.put(key, value);

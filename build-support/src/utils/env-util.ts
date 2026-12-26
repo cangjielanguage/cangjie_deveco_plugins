@@ -19,19 +19,22 @@ import {AbiEnum} from '../enums/cangjie-cpu-abi-enum';
  * or with a key of {@code reservedEnv} (the build variables the caller merges the dependency env into). Every
  * dependency source goes through this rule so that host, SDK and build variables are kept (DE-SEC-01, DE-R1-01).
  */
-export function isDependencyKey(key: string, env: NodeJS.ProcessEnv, reservedEnv?: NodeJS.ProcessEnv): boolean {
+export function isDependencyKey(key: string, env: NodeJS.ProcessEnv, reservedEnv?: NodeJS.ProcessEnv,
+  pathOnly = false): boolean {
   const upper = key.toUpperCase();
   const reserved = /^(PATH|HOME|USERPROFILE|SHELL|COMSPEC|PATHEXT|TEMP|TMP|TMPDIR|BASH_ENV|ENV|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|(?:LD|DYLD|DEVECO|NODE|CANGJIE)_.*)$/;
+  const toolKey = new RegExp('^(PYTHONPATH|PYTHONHOME|OPENSSL_CONF|GRADLE_OPTS|GIT_SSH|GIT_SSH_COMMAND|ZDOTDIR|CDPATH' +
+    '|HTTP_PROXY|HTTPS_PROXY|NO_PROXY|ALL_PROXY|OHPM_HOME|JAVA_HOME|JDK_JAVA_OPTIONS|CJPM_CONFIG)$');
   const occupied = Object.keys(process.env).concat(Object.keys(env));
   if (reservedEnv !== undefined) {
     occupied.push(...Object.keys(reservedEnv));
   }
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && !reserved.test(upper) &&
-    !occupied.some(name => name.toUpperCase() === upper);
+    (pathOnly || !toolKey.test(upper)) && !occupied.some(name => name.toUpperCase() === upper);
 }
 
 export function configOhModulesEnv(projectModel: ProjectModel, env: NodeJS.ProcessEnv,
-  reservedEnv?: NodeJS.ProcessEnv): void {
+  reservedEnv?: NodeJS.ProcessEnv, pathOnly = false): void {
   const ohpmPath = path.join(projectModel.getProjectDir(), 'oh_modules', '.ohpm');
   if (!fs.existsSync(ohpmPath)) {
     return;
@@ -55,11 +58,11 @@ export function configOhModulesEnv(projectModel: ProjectModel, env: NodeJS.Proce
     if (!fs.existsSync(path.join(dependPath, cangjieSrcRelatePath())) && !hasLibs(dependPath)) {
       continue;
     }
-    if (isDependencyKey(dependName, env, reservedEnv)) {
+    if (isDependencyKey(dependName, env, reservedEnv, pathOnly)) {
       env[dependName] = dependPath;
     }
   }
-  configLocalModulesEnv(projectModel, env, reservedEnv);
+  configLocalModulesEnv(projectModel, env, reservedEnv, pathOnly);
 }
 
 function hasLibs(dependPath: string): boolean {
@@ -75,7 +78,7 @@ function hasLibs(dependPath: string): boolean {
 }
 
 export function configLocalModulesEnv(projectModel: ProjectModel, env: NodeJS.ProcessEnv,
-  reservedEnv?: NodeJS.ProcessEnv): void {
+  reservedEnv?: NodeJS.ProcessEnv, pathOnly = false): void {
   const allModules = projectModel.getAllModules();
   for (const moduleItem of allModules) {
     if (moduleItem.isHapModule()) {
@@ -92,7 +95,7 @@ export function configLocalModulesEnv(projectModel: ProjectModel, env: NodeJS.Pr
       continue;
     }
     const packageEnvName = dependToPlaceHolder(packageName);
-    if (!isDependencyKey(packageEnvName, env, reservedEnv)) {
+    if (!isDependencyKey(packageEnvName, env, reservedEnv, pathOnly)) {
       continue;
     }
     env[packageEnvName] = moduleItem.getProjectDir();

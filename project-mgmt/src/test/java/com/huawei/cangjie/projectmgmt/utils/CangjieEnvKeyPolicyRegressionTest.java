@@ -83,6 +83,21 @@ public final class CangjieEnvKeyPolicyRegressionTest {
             "TMPDIR")) {
             refused(key, env, host, "a reserved host or SDK key is refused");
         }
+        for (String key : List.of("PYTHONPATH", "pythonpath", "PythonPath", "PYTHONHOME", "OPENSSL_CONF",
+            "GRADLE_OPTS", "GIT_SSH", "GIT_SSH_COMMAND", "ZDOTDIR", "CDPATH", "HTTP_PROXY", "HTTPS_PROXY",
+            "NO_PROXY", "ALL_PROXY", "OHPM_HOME", "JAVA_HOME", "JDK_JAVA_OPTIONS", "CJPM_CONFIG")) {
+            Map<String, String> child = new HashMap<>();
+            CangjieEnvKeyPolicy.mergeProjectEnvs(child, Map.of(key, "/dep"), Set.of(key));
+            check(child.isEmpty(), "a dependency cannot configure a child process: " + key);
+        }
+        check(CangjieEnvKeyPolicy.isDependencyKey("java_home", Map.of(), Set.of()),
+            "a dependency path placeholder may share a tool name");
+        refused("cjpm_config", Map.of(), Set.of(), "the IDE package cache must not be redirected");
+        for (String key : List.of("Legal_Dep", "python_path_lib", "java_home_ext", "http_proxy_dep",
+            "my_cdpath", "jdk_java_options_dep", "cjpm_configuration", "gradle_opts_dep")) {
+            check(CangjieEnvKeyPolicy.isDependencyKey(key, new HashMap<>(), Set.of()),
+                "a legal dependency key is accepted: " + key);
+        }
         for (String key : List.of("cj_host_variable", "CJ_HOST_VARIABLE", "Cj_Host_Variable")) {
             refused(key, env, host, "a host variable is not replaced in any letter case");
         }
@@ -119,6 +134,23 @@ public final class CangjieEnvKeyPolicyRegressionTest {
         CangjieEnvKeyPolicy.mergeProjectEnvs(fresh, projectEnvs, Set.of());
         check("/dep/tool_home".equals(fresh.get("TOOL_HOME")) && "/dep/tool_x_2".equals(fresh.get("tool_x")),
             "without recorded dependency keys the merge stays a plain putAll");
+        Map<String, String> newReserved = new HashMap<>();
+        Map<String, String> reservedProjectEnvs = new HashMap<>(Map.of(
+            "PYTHONPATH", "/dep/python", "pythonpath", "/dep/python2", "JAVA_HOME", "/sdk/java",
+            "legal_dep", "/dep/legal"));
+        CangjieEnvKeyPolicy.mergeProjectEnvs(newReserved, reservedProjectEnvs,
+            Set.of("PYTHONPATH", "pythonpath", "legal_dep"));
+        check(!newReserved.containsKey("PYTHONPATH") && !newReserved.containsKey("pythonpath"),
+            "a dependency-derived reserved key is not added to a fresh target");
+        check("/sdk/java".equals(newReserved.get("JAVA_HOME")),
+            "a reserved key that is not dependency-derived is still written");
+        check("/dep/legal".equals(newReserved.get("legal_dep")), "a legal dependency key is still added");
+        Map<String, String> existingReserved = new HashMap<>(Map.of("PythonPath", "/host"));
+        CangjieEnvKeyPolicy.mergeProjectEnvs(existingReserved, Map.of("pythonpath", "/dep/python"),
+            Set.of("pythonpath"));
+        check("/host".equals(existingReserved.get("PythonPath"))
+            && !existingReserved.containsKey("pythonpath"),
+            "a dependency-derived reserved key does not replace a target key in any letter case");
     }
 
     private void callSites() throws IOException {
@@ -153,8 +185,8 @@ public final class CangjieEnvKeyPolicyRegressionTest {
         check(sync.contains("CangjieEnvUtils.configDependsEnv(projectModel)"),
             "the project sync builds the project envs");
 
-        check(envUtil.contains("if (isDependencyKey(dependName, env, reservedEnv)) {")
-            && envUtil.contains("if (!isDependencyKey(packageEnvName, env, reservedEnv)) {"),
+        check(envUtil.contains("if (isDependencyKey(dependName, env, reservedEnv, pathOnly)) {")
+            && envUtil.contains("if (!isDependencyKey(packageEnvName, env, reservedEnv, pathOnly)) {"),
             "OHPM and local module keys are gated in env-util.ts");
         check(envUtil.contains("Object.keys(process.env)") && envUtil.contains("Object.keys(reservedEnv)"),
             "the TypeScript rule checks the host environment and the reserved build env");

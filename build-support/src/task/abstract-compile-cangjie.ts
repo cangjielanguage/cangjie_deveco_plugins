@@ -633,7 +633,9 @@ export class AbstractCompileCangjie extends BaseCangjieTask {
           this.identifyTestResultPath(stdOut, cangjiePathImpl, isCjLocalTest);
         }
       }
-      await retry(() => this.copyResultFile(cangjiePathImpl, dependsEnv, tomlName));
+      const dependencyPaths = {...dependsEnv};
+      configOhModulesEnv(this.projectModel, dependencyPaths, undefined, true);
+      await retry(() => this.copyResultFile(cangjiePathImpl, dependencyPaths, tomlName));
       if (isNeedCopyDepend) {
         await retry(() => this.copyDemandLibsCommon(cangjiePathImpl, tomlName, moduleConfigTomlName));
       }
