@@ -61,11 +61,14 @@ public class CangjieErrorOutputFilter extends AbstractFileHyperlinkFilter implem
     }
 
     private static class OhosFileFinder implements FileHyperlinkRawDataFinder {
+        // Match the plugin's fold marker both before and after the console removes its color.
+        private static final String DETAIL = "(?:\\[Error Detail]|\\x1B\\[36m\\[Error Detail]\\x1B\\[0m)";
+
         private static final PatternBasedFileHyperlinkRawDataFinder PATTERN_FINDER =
             new PatternBasedFileHyperlinkRawDataFinder(new PatternHyperlinkFormat[]{
                 new PatternHyperlinkFormat(
-                    Pattern.compile("^\\s*(?:\\[Error Detail])?\\s*==>\\s*(.+?):(\\d+)(:\\d+)?:?\\s*\\r?\\n?$"), false,
-                    false, PatternHyperlinkPart.PATH, PatternHyperlinkPart.LINE, PatternHyperlinkPart.COLUMN)
+                    Pattern.compile("^\\s*(?:" + DETAIL + "\\s*)?==>\\s*(.+?):(\\d+)(:\\d+)?:?\\s*\\r?\\n?$"),
+                    false, false, PatternHyperlinkPart.PATH, PatternHyperlinkPart.LINE, PatternHyperlinkPart.COLUMN)
             });
 
         @Override
