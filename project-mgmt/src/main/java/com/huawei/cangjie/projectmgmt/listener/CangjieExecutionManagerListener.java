@@ -11,6 +11,7 @@ package com.huawei.cangjie.projectmgmt.listener;
 import static com.huawei.cangjie.projectmgmt.resources.CangjieProjectMgmtBundle.message;
 
 import com.huawei.cangjie.projectmgmt.settings.ProjectOptimizationSettingsService;
+import com.huawei.cangjie.projectmgmt.utils.CangjieHdcPaths;
 import com.huawei.cangjie.projectmgmt.utils.NotificationUtil;
 import com.huawei.cangjie.projectmgmt.utils.SdkUtils;
 import com.huawei.deveco.debugger.ohos.deployment.DeviceItem;
@@ -178,6 +179,9 @@ public class CangjieExecutionManagerListener implements ExecutionListener {
             return;
         }
         Client client = device.getClient();
+        if (!CangjieHdcPaths.isValidPid(pid) || !CangjieHdcPaths.isValidBundle(bundleName)) {
+            return;
+        }
         String devicePgoPath = String.format(Locale.ENGLISH, "/data/app/el2/100/base/%s/cjpgo", bundleName);
         deleteDeviceCjpgoFolder(devicePgoPath, client);
         String stopCmd = String.format(Locale.ENGLISH, "devicedebug kill -12 %s", pid);
@@ -326,7 +330,14 @@ public class CangjieExecutionManagerListener implements ExecutionListener {
         if (SystemInfo.isWindows && this.illegalWindowFile(devicePath)) {
             return "Illegal file at Window";
         } else {
-            String command = "file recv " + devicePath + " " + local;
+            String command;
+            try {
+                command = CangjieHdcPaths.receiveCommand(devicePath,
+                    Paths.get(local).toAbsolutePath().normalize().toString());
+            } catch (IllegalArgumentException e) {
+                LOG.warn("Invalid path to receive optimization profile: " + e.getMessage());
+                return "";
+            }
             return client.sendSyncCommand(command, FILE_RECV_TIME_OUT);
         }
     }
