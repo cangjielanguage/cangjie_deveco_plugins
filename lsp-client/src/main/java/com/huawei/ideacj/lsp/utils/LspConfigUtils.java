@@ -110,6 +110,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * LSP related utilities
@@ -142,6 +143,12 @@ public class LspConfigUtils {
      * MAC_BASH_OPTION
      */
     public static final String MAC_BASH_OPTION = "-c";
+
+    private static final Pattern MODULE_NAME_PATTERN = Pattern.compile("^[\\p{L}\\p{N}_-][\\p{L}\\p{N}_.-]*$");
+
+    private static final Pattern COMMIT_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]+$");
+
+    private static final int DEPENDENCY_PATH_DEPTH = 2;
 
     /**
      * definition print log info instance
@@ -609,11 +616,61 @@ public class LspConfigUtils {
             return StringUtil.EMPTY;
         }
         String commitId = targetRequire.get().getString(COMMIT_ID);
-        if (Strings.isEmpty(commitId)) {
+        if (Strings.isEmpty(commitId) || !isValidLockEntry(moduleName, commitId)) {
             return StringUtil.EMPTY;
         }
-        String cjpmConfigPath = getCjpmConfigPath();
-        return getCustomCombinationFilePath(cjpmConfigPath, moduleName, commitId);
+        return getDependencyPathInCache(moduleName, commitId);
+    }
+
+    /**
+     * Check whether a cjpm.lock entry matches the package name and commit id contract.
+     *
+     * @param moduleName module name in cjpm.lock
+     * @param commitId commit id in cjpm.lock
+     * @return true only when both the module name and the commit id are valid
+     */
+    private static boolean isValidLockEntry(String moduleName, String commitId) {
+        return moduleName != null && MODULE_NAME_PATTERN.matcher(moduleName).matches()
+            && COMMIT_ID_PATTERN.matcher(commitId).matches();
+    }
+
+    /**
+     * Resolve the dependency directory below the real cjpm cache root.
+     *
+     * @param moduleName module name in cjpm.lock
+     * @param commitId commit id in cjpm.lock
+     * @return the normalized dependency path, or an empty string when it escapes the cache root
+     */
+    private static String getDependencyPathInCache(String moduleName, String commitId) {
+        if (moduleName == null || commitId == null || !isValidLockEntry(moduleName, commitId)) {
+            return StringUtil.EMPTY;
+        }
+        String cacheRootPath = getCjpmConfigPath();
+        if (Strings.isEmpty(cacheRootPath)) {
+            return StringUtil.EMPTY;
+        }
+        try {
+            Path cacheRoot = Paths.get(cacheRootPath).toAbsolutePath().normalize();
+            String dependencyPathString = getCustomCombinationFilePath(cacheRoot.toString(), moduleName, commitId);
+            if (Strings.isEmpty(dependencyPathString)) {
+                return StringUtil.EMPTY;
+            }
+            Path dependencyPath = Paths.get(dependencyPathString).toAbsolutePath().normalize();
+            if (!dependencyPath.startsWith(cacheRoot)
+                || dependencyPath.getNameCount() != cacheRoot.getNameCount() + DEPENDENCY_PATH_DEPTH) {
+                return StringUtil.EMPTY;
+            }
+            if (Files.exists(dependencyPath)) {
+                Path realCacheRoot = cacheRoot.toRealPath();
+                Path realDependencyPath = dependencyPath.toRealPath();
+                if (!Files.isDirectory(realDependencyPath) || !realDependencyPath.startsWith(realCacheRoot)) {
+                    return StringUtil.EMPTY;
+                }
+            }
+            return dependencyPath.toString();
+        } catch (InvalidPathException | IOException e) {
+            return StringUtil.EMPTY;
+        }
     }
 
     /**
