@@ -124,11 +124,10 @@ public class CangjieCompileBuildListener implements CompileBuildListener {
             trace.ifPresent(sample -> sample.buildEnd(buildResult, "start", null));
             startFirst(trace);
         }
-        VirtualFile changedFile = CangjieEditorNotificationProvider.getChangedFile();
-        if (changedFile != null && CangjieEditorNotificationProvider.getIsFileChange()) {
+        VirtualFile changedFile = CangjieEditorNotificationProvider.getChangedFile(project);
+        if (changedFile != null) {
             changedFile.refresh(false, false);
-            CangjieEditorNotificationProvider.setIsFileChange(false);
-            CangjieEditorNotificationProvider.setChangedFile(null);
+            CangjieEditorNotificationProvider.setChangedFile(project, null);
             EditorNotifications.getInstance(project).updateAllNotifications();
         }
     }

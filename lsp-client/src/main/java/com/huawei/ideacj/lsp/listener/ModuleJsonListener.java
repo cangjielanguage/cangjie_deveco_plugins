@@ -77,8 +77,7 @@ public class ModuleJsonListener implements PsiTreeChangeListener {
             return;
         }
         Project project = psiFile.getProject();
-        CangjieEditorNotificationProvider.setIsFileChange(true);
-        CangjieEditorNotificationProvider.setChangedFile(psiFile.getVirtualFile());
+        CangjieEditorNotificationProvider.setChangedFile(project, psiFile.getVirtualFile());
         EditorNotifications.getInstance(project).updateAllNotifications();
     }
 
