@@ -21,7 +21,15 @@ import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+/**
+ * Tests module keys and dependency resolution for directory aliases and missing modules.
+ *
+ * @since 2026/12/29
+ */
 public class ModuleDirectoriesTest {
+    /**
+     * Creates an isolated directory tree for each test and removes it afterwards.
+     */
     @Rule
     public final TemporaryFolder temporary = new TemporaryFolder();
 

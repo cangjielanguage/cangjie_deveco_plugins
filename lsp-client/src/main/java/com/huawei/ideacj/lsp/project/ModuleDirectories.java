@@ -15,12 +15,17 @@ import java.util.Map;
 
 /**
  * Keeps dependency references and module keys consistent within one traversal.
+ *
+ * @since 2026/12/29
  */
 public final class ModuleDirectories {
     private final Map<Path, String> firstPaths = new HashMap<>();
 
     /**
-     * Use physical identity for lookup but retain the first path exposed to the language server.
+     * Reuses the first module key for all paths that identify the same directory.
+     *
+     * @param directory module directory as encountered during traversal
+     * @return the first path for this directory formatted as a module key without redundant trailing separators
      */
     public String resolve(String directory) {
         // Module keys use Path.toString(), which removes redundant trailing separators.
@@ -28,7 +33,10 @@ public final class ModuleDirectories {
     }
 
     /**
-     * Resolve the module before applying relative dependencies such as ../sibling.
+     * Resolves the base directory for relative dependencies such as {@code ../sibling}.
+     *
+     * @param directory module directory that declares the dependencies
+     * @return the real path, or the normalized absolute path if the real path cannot be resolved
      */
     public static Path dependencyBase(String directory) {
         Path path = Path.of(directory);
