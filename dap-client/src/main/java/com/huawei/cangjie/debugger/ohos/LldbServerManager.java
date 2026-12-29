@@ -32,6 +32,7 @@ import java.io.File;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeoutException;
+import java.util.regex.Pattern;
 
 /**
  * lldb server manager tool
@@ -44,6 +45,11 @@ public class LldbServerManager {
     private static final Logger LOGGER = Logger.getInstance(LldbServerManager.class);
 
     private static final int MIN_DIR_LENGTH = 70;
+
+    /**
+     * 调试器日志通道允许的字符：LLDB 通道/分类名（字母、数字、下划线、连字符、点号）及其分隔符（空格、逗号）
+     */
+    private static final Pattern LOGGING_CHANNELS_PATTERN = Pattern.compile("^[A-Za-z0-9_.\\-, ]*$");
 
     /**
      * targetSocketDir
@@ -102,10 +108,30 @@ public class LldbServerManager {
      * @throws TimeoutException e
      */
     public String launchServerAndGetConnectAddress() throws ExecutionException, TimeoutException {
+        // 日志通道来自用户配置且会拼入 hdc shell 命令，先校验再传递给启动命令
+        String loggingTargetChannels = getCheckedLoggingTargetChannels();
         StartUpTimeStatistics.recordPoint("push files to device");
         pushFilesToDevice(myDebuggerState.getModuleWrapper().getOhosModule());
         StartUpTimeStatistics.recordPoint("start lldb-server");
-        return startLldbServer();
+        return startLldbServer(loggingTargetChannels);
+    }
+
+    /**
+     * 校验调试器日志通道配置，仅允许 LLDB 通道/分类名的合法字符，
+     * 避免引号、转义及 shell 元字符随配置被拼入 hdc 命令
+     *
+     * @return 校验后的日志通道配置，未配置时为空串
+     * @throws ExecutionException 日志通道配置包含非法字符
+     */
+    protected String getCheckedLoggingTargetChannels() throws ExecutionException {
+        String channels = myDebuggerState.getLoggingTargetChannels();
+        if (channels == null) {
+            return "";
+        }
+        if (!LOGGING_CHANNELS_PATTERN.matcher(channels).matches()) {
+            throw new ExecutionException("Invalid logging target channels");
+        }
+        return channels;
     }
 
     /**
@@ -188,16 +214,17 @@ public class LldbServerManager {
     /**
      * start remote lldb Server
      *
+     * @param loggingTargetChannels validated logging target channels
      * @return Connect Url
      */
-    protected String startLldbServer() {
-        String startCmd = getStartCommand();
+    protected String startLldbServer(String loggingTargetChannels) {
+        String startCmd = getStartCommand(loggingTargetChannels);
         String message = "Starting LLDB server: " + startCmd;
         LogUtils.printCangjieLogInfo(LOGGER, message);
         myPrinter.stdout(LogUtils.generateTimeStampForConsole(message));
         ExecutorService executorService = ThreadUtils.createSingleThreadExecutor("lldb-server executor");
         try {
-            ThreadUtils.createSingleThreadExecutor("lldb-server executor").execute(() -> {
+            executorService.execute(() -> {
                 try {
                     myDebugClient.getDevice().getClient().sendSyncShellCommand(startCmd, 500);
                 } catch (TimeoutException e) {
@@ -214,13 +241,14 @@ public class LldbServerManager {
     /**
      * get Start CommandLine
      *
+     * @param loggingTargetChannels validated logging target channels
      * @return the String CommandLine
      */
-    private String getStartCommand() {
+    private String getStartCommand(String loggingTargetChannels) {
         String startScript = String.join(CodeCheckByPassUtils.FORWARD_SLASH_STR, myTargetBinDir,
                 "start_lldb_server.sh");
         return String.format(Locale.ENGLISH, "%s %s %s %s %s %s \"%s\";", startScript, myTargetRootDir, "unix-abstract",
-                myTargetSocketDir, myPlatformSocketName, REMOTE_TEMP_DIR, myDebuggerState.getLoggingTargetChannels());
+                myTargetSocketDir, myPlatformSocketName, REMOTE_TEMP_DIR, loggingTargetChannels);
     }
 
     /**
