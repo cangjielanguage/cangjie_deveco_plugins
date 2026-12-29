@@ -31,8 +31,6 @@ import java.util.Set;
  * @since 2022-12-5
  */
 public class CangjieAttachParamsUtils {
-    private static Set<File> symbolDirs;
-
     /**
      * create params
      *
@@ -89,9 +87,8 @@ public class CangjieAttachParamsUtils {
     private static List<String> createAfterCommends(NativeDebuggerState debuggerState, Abi abi)
         throws IOException {
         OhosModuleModel module = debuggerState.getModuleWrapper().getOhosModule();
-        SymbolFileSearcher ohSymbolFileSearcher = new SymbolFileSearcher(abi);
+        Set<File> symbolDirs = resolveSymbolDirs(debuggerState, abi);
         List<String> afterConnectCommands = new ArrayList<>();
-        symbolDirs = ohSymbolFileSearcher.getSymbolsDir(debuggerState);
         if (symbolDirs.isEmpty()) {
             throw CodeCheckByPassUtils.createRuntimeException(getExceptionMessageWithCauseAndSolution(
                 String.format(Locale.ENGLISH, "Can't find any .so file in the %s", module.getModuleName()),
@@ -115,7 +112,15 @@ public class CangjieAttachParamsUtils {
         return afterConnectCommands;
     }
 
-    public static Set<File> getSymbolDirs() {
-        return symbolDirs;
+    /**
+     * resolve symbol directories for the debugging session
+     *
+     * @param debuggerState debuggerState
+     * @param abi abi
+     * @return symbol directories, each call returns an independent result held by the caller (session)
+     * @throws IOException e
+     */
+    public static Set<File> resolveSymbolDirs(NativeDebuggerState debuggerState, Abi abi) throws IOException {
+        return new SymbolFileSearcher(abi).getSymbolsDir(debuggerState);
     }
 }
