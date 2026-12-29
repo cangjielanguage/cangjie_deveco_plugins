@@ -49,9 +49,7 @@ public class CjReformatFileAction extends ShowReformatFileDialog {
         if (project == null || editor == null) {
             return;
         }
-        if ("".equals(CangjieCompileArg.getCjSdkPath())) {
-            CangjieCompileArg.initCjSdkPath(project);
-        }
+        CangjieCompileArg.initCjSdkPath(project);
         PsiFile file = PsiDocumentManager.getInstance(project).getPsiFile(editor.getDocument());
         if (file == null || file.getVirtualFile() == null) {
             return;

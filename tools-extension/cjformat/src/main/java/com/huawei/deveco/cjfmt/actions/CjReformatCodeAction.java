@@ -115,9 +115,7 @@ public class CjReformatCodeAction extends ReformatCodeAction {
         if (isProjectAbnormal(project)) {
             return;
         }
-        if ("".equals(CangjieCompileArg.getCjSdkPath())) {
-            CangjieCompileArg.initCjSdkPath(project);
-        }
+        CangjieCompileArg.initCjSdkPath(project);
         final Editor editor = CommonDataKeys.EDITOR.getData(dataContext);
         FileDocumentManager.getInstance().saveAllDocuments(); // Save all unsaved files
         final VirtualFile[] files = CommonDataKeys.VIRTUAL_FILE_ARRAY.getData(event.getDataContext());

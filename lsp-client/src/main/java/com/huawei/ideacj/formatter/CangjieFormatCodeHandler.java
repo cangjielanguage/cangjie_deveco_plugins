@@ -87,8 +87,6 @@ public class CangjieFormatCodeHandler {
 
     private static final String WIN_PATH = "Path";
 
-    private static String sdkPath = "";
-
     /**
      * execute CodeFormat
      *
@@ -104,7 +102,7 @@ public class CangjieFormatCodeHandler {
         if (file == null) {
             return;
         }
-        sdkPath = LspConfigUtils.getSdkPath(project);
+        String sdkPath = LspConfigUtils.getSdkPath(project);
         if (sdkPath.isEmpty()) {
             return;
         }
@@ -162,7 +160,7 @@ public class CangjieFormatCodeHandler {
 
     private static Optional<ExecuteResult> formatSelectedCode(VirtualFile file, Project project, Editor editor,
                                                               Document document, Collection<LineRange> lineRanges) {
-        Optional<String> exePathOptional = getExePath();
+        Optional<String> exePathOptional = getExePath(LspConfigUtils.getSdkPath(project));
         if (exePathOptional.isEmpty()) {
             LOG.warn("Reformat Selected Code error, get sdk path is fail.");
             return Optional.of(new ExecuteResult(1, "Please check Cangjie SDK path."));
@@ -188,7 +186,7 @@ public class CangjieFormatCodeHandler {
                 processArgs.add(REFORMAT_LINE);
                 processArgs.add(lineRange.startLine() + COLON + lineRange.endLine());
                 addCjfmtConfigParam(processArgs, project);
-                Optional<ExecuteResult> executeResult = executeCommand(processArgs, exePathOptional.get());
+                Optional<ExecuteResult> executeResult = executeCommand(processArgs, exePathOptional.get(), project);
                 if (executeResult.isEmpty() || executeResult.get().exitCode() != 0) {
                     LOG.warn("cjfmt format failed, skipping format");
                     return Optional.empty();
@@ -238,14 +236,23 @@ public class CangjieFormatCodeHandler {
         }
     }
 
-    private static Optional<ExecuteResult> executeCommand(List<String> command, String executePath) {
+    /**
+     * Runs the formatter of one project with the runtime path of that project's SDK.
+     *
+     * @param command process arguments
+     * @param executePath formatter executable
+     * @param project project whose SDK runtime path is used
+     * @return execution result
+     */
+    private static Optional<ExecuteResult> executeCommand(List<String> command, String executePath,
+                                                           Project project) {
         ProcessBuilder processBuilder = new ProcessBuilder();
         String path;
         if (SystemInfo.isWindows) {
             path = WIN_PATH;
         } else {
             path = MAC_PATH;
-            String runtimePath = getRuntimePath();
+            String runtimePath = getRuntimePath(LspConfigUtils.getSdkPath(project));
             processBuilder.environment().put(DYLD_LIBRARY_PATH, runtimePath);
             processBuilder.environment().put(DYLD_FALLBACK_LIBRARY_PATH, runtimePath);
         }
@@ -271,13 +278,25 @@ public class CangjieFormatCodeHandler {
         }
     }
 
-    private static Optional<String> getExePath() {
+    /**
+     * Gets the cangjie tool directory below one project's SDK.
+     *
+     * @param sdkPath SDK path resolved for the formatting project
+     * @return the tool directory
+     */
+    private static Optional<String> getExePath(String sdkPath) {
         String cjToolPath = sdkPath + File.separator + "build-tools"
                 + File.separator + "tools" + File.separator + "bin";
         return Optional.of(toSystemIndependentName(cjToolPath));
     }
 
-    private static String getRuntimePath() {
+    /**
+     * Gets the runtime search path below one project's SDK.
+     *
+     * @param sdkPath SDK path resolved for the formatting project
+     * @return the runtime path
+     */
+    private static String getRuntimePath(String sdkPath) {
         if (SystemInfo.isWindows) {
             return String.valueOf(Path.of(sdkPath, RUNTIMEPATH));
         } else if (SystemInfo.isMac) {
