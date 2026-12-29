@@ -43,6 +43,7 @@ import com.huawei.deveco.projectmodel.ohos.util.ModuleType;
 import com.huawei.deveco.projectmodel.ohos.util.ProjectUtil;
 import com.huawei.deveco.projectmodel.ohos.util.PsiJsonFileUtil;
 import com.huawei.ideacj.lsp.project.LspProjectManager;
+import com.huawei.ideacj.lsp.project.ModuleDirectories;
 import com.huawei.ideacj.lsp.utils.CangjieBundle;
 import com.huawei.ideacj.lsp.utils.Constants;
 import com.huawei.ideacj.lsp.utils.LspConfigUtils;
@@ -110,6 +111,8 @@ public class CJModuleParser {
     private final StringBuilder requiresEnvPath = new StringBuilder();
 
     private final Set<String> uriSet = new HashSet<>();
+
+    private final ModuleDirectories moduleDirectories = new ModuleDirectories();
 
     private final Project project;
 
@@ -272,11 +275,14 @@ public class CJModuleParser {
      * @param moduleDir dir of cjpm.toml
      */
     public void parse(Toml moduleToml, String moduleDir) {
-        ModuleDetail moduleDetail = new ModuleDetail();
-        if (this.uriSet.contains(moduleDir)) {
+        parseModule(moduleToml, moduleDirectories.resolve(moduleDir));
+    }
+
+    private void parseModule(Toml moduleToml, String moduleDir) {
+        if (!uriSet.add(moduleDir)) {
             return;
         }
-        this.uriSet.add(moduleDir);
+        ModuleDetail moduleDetail = new ModuleDetail();
         if (moduleToml == null) {
             moduleDetail.setName(Path.of(moduleDir).getFileName().toString());
             multiModuleOption.put(toAbsDirectory(moduleDir, moduleDir).toString(), moduleDetail);
@@ -375,6 +381,7 @@ public class CJModuleParser {
     }
 
     private void parseDeps(Toml depsToml, String moduleDir, Map<String, Require> requires) {
+        String base = ModuleDirectories.dependencyBase(moduleDir).toString();
         for (String key : depsToml.toMap().keySet()) {
             Optional<Toml> optionalToml = depsToml.getTable(key);
             if (optionalToml.isEmpty()) {
@@ -385,19 +392,7 @@ public class CJModuleParser {
             String path = reqItem.getString(PATH);
             if (!Strings.isEmpty(path)) {
                 // path src code
-                String pathDir = getRealPath(path, moduleDir);
-                req.setPath(FileUtils.sanitizeURI(toAbsDirectory(pathDir, moduleDir).toString()));
-                requires.put(key, req);
-                if (this.uriSet.contains(pathDir)) {
-                    continue;
-                }
-                Toml moduleToml = null;
-                Optional<Toml> optModuleToml = LspConfigUtils.getModuleCjpmToml(
-                        project, new File(pathDir, CJPM_FILE), true);
-                if (optModuleToml.isPresent()) {
-                    moduleToml = optModuleToml.get();
-                }
-                parse(moduleToml, pathDir);
+                parseDependency(moduleDir, requires, key, req, getRealPath(path, base));
             } else {
                 // git code
                 parseGit(moduleDir, requires, key, reqItem, req);
@@ -410,19 +405,19 @@ public class CJModuleParser {
         if (!Strings.isEmpty(gitOption)) {
             String gitPath = LspConfigUtils.getPathByLockFile(key, moduleDir, project);
             if (!Strings.isEmpty(gitPath)) {
-                req.setPath(FileUtils.sanitizeURI(toAbsDirectory(gitPath, moduleDir).toString()));
-                requires.put(key, req);
-                if (this.uriSet.contains(gitPath)) {
-                    return;
-                }
-                Toml moduleToml = null;
-                Optional<Toml> optModuleToml = LspConfigUtils.getModuleCjpmToml(
-                        project, new File(gitPath, CJPM_FILE), true);
-                if (optModuleToml.isPresent()) {
-                    moduleToml = optModuleToml.get();
-                }
-                parse(moduleToml, gitPath);
+                parseDependency(moduleDir, requires, key, req, gitPath);
             }
+        }
+    }
+
+    private void parseDependency(String moduleDir, Map<String, Require> requires, String key, Require req,
+                                 String path) {
+        String directory = moduleDirectories.resolve(path);
+        req.setPath(FileUtils.sanitizeURI(toAbsDirectory(directory, moduleDir)));
+        requires.put(key, req);
+        if (!uriSet.contains(directory)) {
+            Optional<Toml> toml = LspConfigUtils.getModuleCjpmToml(project, new File(directory, CJPM_FILE), true);
+            parseModule(toml.orElse(null), directory);
         }
     }
 
