@@ -30,6 +30,8 @@ import org.eclipse.lsp4j.debug.RunInTerminalRequestArguments;
 import org.eclipse.lsp4j.debug.RunInTerminalResponse;
 
 import java.io.IOException;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -39,6 +41,16 @@ import java.util.concurrent.CompletableFuture;
  */
 public class CangjieDapConnectionUtils {
     private static final Logger LOGGER = Logger.getInstance(CangjieDapConnectionUtils.class);
+
+    private static final char WINDOWS_PATH_SEPARATOR = ';';
+
+    private static final char UNIX_PATH_SEPARATOR = ':';
+
+    private static final String PATH_ENV_KEY = "Path";
+
+    private static final String DYLD_LIBRARY_PATH_ENV_KEY = "DYLD_LIBRARY_PATH";
+
+    private static final String CANGJIE_HOME_ENV_KEY = "CANGJIE_HOME";
 
     /**
      * create cangjie dap server connection launcher on dynamic port
@@ -63,19 +75,19 @@ public class CangjieDapConnectionUtils {
         if (SystemUtils.IS_OS_WINDOWS) {
             mode = ConnectionMode.SOCKET;
             launcher.configureProcessBuilder(processBuilder -> {
-                String oldPath = processBuilder.environment().get("Path");
-                String newPath = dynamicLibPath + ";" + otherDynamicLibPath + ";" + oldPath;
-                processBuilder.environment().put("Path", newPath);
-                processBuilder.environment().put("CANGJIE_HOME", cangjieSdkPath);
+                String newPath = joinPathSegments(WINDOWS_PATH_SEPARATOR, dynamicLibPath, otherDynamicLibPath,
+                    processBuilder.environment().get(PATH_ENV_KEY));
+                processBuilder.environment().put(PATH_ENV_KEY, newPath);
+                processBuilder.environment().put(CANGJIE_HOME_ENV_KEY, cangjieSdkPath);
             });
         } else {
             // was std in old code, but lose messages in new code sometimes, change to socket for now
             mode = ConnectionMode.SOCKET;
             launcher.configureProcessBuilder(processBuilder -> {
-                String oldPath = processBuilder.environment().get("DYLD_LIBRARY_PATH");
-                String newPath = dynamicLibPath + ":" + otherDynamicLibPath + ":" + oldPath;
-                processBuilder.environment().put("DYLD_LIBRARY_PATH", newPath);
-                processBuilder.environment().put("CANGJIE_HOME", cangjieSdkPath);
+                String newPath = joinPathSegments(UNIX_PATH_SEPARATOR, dynamicLibPath, otherDynamicLibPath,
+                    processBuilder.environment().get(DYLD_LIBRARY_PATH_ENV_KEY));
+                processBuilder.environment().put(DYLD_LIBRARY_PATH_ENV_KEY, newPath);
+                processBuilder.environment().put(CANGJIE_HOME_ENV_KEY, cangjieSdkPath);
             });
         }
         launcher.connectionMode(mode);
@@ -97,6 +109,24 @@ public class CangjieDapConnectionUtils {
         }
         LogUtils.printCangjieLogInfo(LOGGER, "DAP Server start command: " + launcher.getStartCommand());
         return launcher;
+    }
+
+    /**
+     * Join the non-empty path segments with the given separator and drop repeated segments, so that a
+     * missing inherited environment value never turns into the text "null" or an empty path segment.
+     *
+     * @param separator platform path list separator
+     * @param segments path segments, null or empty segments are ignored
+     * @return the joined path list
+     */
+    private static String joinPathSegments(char separator, String... segments) {
+        Set<String> uniqueSegments = new LinkedHashSet<>();
+        for (String segment : segments) {
+            if (segment != null && !segment.isEmpty()) {
+                uniqueSegments.add(segment);
+            }
+        }
+        return String.join(String.valueOf(separator), uniqueSegments);
     }
 
     private static void setDapServerLogSwitch(
