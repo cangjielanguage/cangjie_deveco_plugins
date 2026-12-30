@@ -189,11 +189,14 @@ public class LspProjectManager {
         if (workspace == null) {
             return;
         }
-        String workspacePath = workspace.toString();
-        if (lspProject.getUriSet().contains(workspacePath)) {
+        generateModule(lspProject.resolveModuleDirectory(workspace.toString()), lspProject);
+    }
+
+    private static void generateModule(String workspacePath, LspProject lspProject) {
+        if (!lspProject.getUriSet().add(workspacePath)) {
             return;
         }
-        lspProject.getUriSet().add(workspacePath);
+        Path workspace = Path.of(workspacePath);
         Path cjpmFilePath = Path.of(workspacePath, CJPM_FILE);
         JSONObject curModuleData = new JSONObject();
         if (!cjpmFilePath.toFile().exists()) {
@@ -337,6 +340,7 @@ public class LspProjectManager {
     }
 
     private static JSONObject getRequires(Toml requires, String workspace, LspProject lspProject) {
+        String base = ModuleDirectories.dependencyBase(workspace).toString();
         JSONObject relRequires = new JSONObject();
         Map<String, Object> requireItemMap = requires.toMap();
         for (String key : requireItemMap.keySet()) {
@@ -350,9 +354,7 @@ public class LspProjectManager {
             String path = requireItem.get().getString(PATH);
             if (!Strings.isEmpty(path)) {
                 // path src code
-                String relPath = getRealPath(path, workspace);
-                relRequireItem.put(PATH, FileUtils.sanitizeURI(toAbsDirectory(relPath, workspace)));
-                generateProtocol(key, Path.of(relPath), lspProject);
+                addDependency(getRealPath(path, base), workspace, lspProject, relRequireItem);
             } else {
                 // git code
                 String gitOption = requireItem.get().getString(GIT);
@@ -361,12 +363,18 @@ public class LspProjectManager {
                 }
                 String gitPath = LspConfigUtils.getPathByLockFile(key, workspace, lspProject.getMyProject());
                 if (!Strings.isEmpty(gitPath)) {
-                    relRequireItem.put(PATH, FileUtils.sanitizeURI(toAbsDirectory(gitPath, workspace)));
-                    generateProtocol(key, Path.of(gitPath), lspProject);
+                    addDependency(gitPath, workspace, lspProject, relRequireItem);
                 }
             }
         }
         return relRequires;
+    }
+
+    private static void addDependency(String path, String workspace, LspProject project,
+                                      JSONObject requireItem) {
+        String directory = project.resolveModuleDirectory(path);
+        requireItem.put(PATH, FileUtils.sanitizeURI(toAbsDirectory(directory, workspace)));
+        generateModule(directory, project);
     }
 
     private static JSONObject getTargetRequires(Toml targets, String workspace, LspProject lspProject) {

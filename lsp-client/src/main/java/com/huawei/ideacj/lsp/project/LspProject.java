@@ -30,6 +30,8 @@ public class LspProject {
 
     private final Set<String> uriSet;
 
+    private final ModuleDirectories moduleDirectories = new ModuleDirectories();
+
     private Path rootModule;
 
     public LspProject(Project myProject) {
@@ -53,6 +55,10 @@ public class LspProject {
 
     public Set<String> getUriSet() {
         return uriSet;
+    }
+
+    String resolveModuleDirectory(String directory) {
+        return moduleDirectories.resolve(directory);
     }
 
     public Path getRootModule() {
