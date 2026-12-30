@@ -17,7 +17,9 @@ import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
+import com.intellij.openapi.fileEditor.FileEditor;
 import com.intellij.openapi.fileEditor.FileEditorManager;
+import com.intellij.openapi.fileEditor.TextEditor;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.vfs.LocalFileSystem;
@@ -103,14 +105,16 @@ public class CangjieCrossRenameProvider implements CrossLanguageRenameProvider {
         return stringBuffer.toString();
     }
 
-    private int getOffsetFromRange(Editor editor, Range range) {
-        Document document = editor.getDocument();
-        int startLine = range.getStart().getLine();
-        int startColumn = range.getStart().getCharacter();
-        int lineStartOffset = document.getLineStartOffset(startLine);
-        int lineEndOffset = document.getLineEndOffset(startLine);
-        int column = Math.min(startColumn, lineEndOffset - lineStartOffset);
-        return lineStartOffset + column;
+    private int getOffset(Document document, Position position) {
+        if (position == null || position.getLine() < 0 || position.getLine() >= document.getLineCount()) {
+            return -1;
+        }
+        int lineStart = document.getLineStartOffset(position.getLine());
+        int column = position.getCharacter();
+        if (column < 0 || column > document.getLineEndOffset(position.getLine()) - lineStart) {
+            return -1;
+        }
+        return lineStart + column;
     }
 
     private void renameInteropName(Project project, @NotNull CrossLanguageRegisterItem registerItem,
@@ -123,17 +127,32 @@ public class CangjieCrossRenameProvider implements CrossLanguageRenameProvider {
             return;
         }
         FileEditorManager editorManager = FileEditorManager.getInstance(project);
-        editorManager.openFile(virtualFile.get(), false);
-        Editor editor = editorManager.getSelectedTextEditor();
-        EditorEventManager editorEventManager = EditorEventManagerBase.forEditor(editor);
-        if (editor == null || editorEventManager == null) {
+        Range range = registerItem.getDefinition().getRange();
+        if (range == null) {
             return;
         }
-        int offSet = getOffsetFromRange(editor, registerItem.getDefinition().getRange());
-        if (isDuplicateFunction(virtualFile.get(), editor, offSet, paramsMap)) {
+        for (FileEditor fileEditor : editorManager.openFile(virtualFile.get(), false)) {
+            if (!(fileEditor instanceof TextEditor textEditor)) {
+                continue;
+            }
+            Editor editor = textEditor.getEditor();
+            if (editor == null || editor.isDisposed()) {
+                continue;
+            }
+            EditorEventManager editorEventManager = EditorEventManagerBase.forEditor(editor);
+            if (editorEventManager == null) {
+                continue;
+            }
+            Document document = editor.getDocument();
+            int offset = getOffset(document, range.getStart());
+            if (offset < 0 || getOffset(document, range.getEnd()) < offset) {
+                return;
+            }
+            if (!isDuplicateFunction(virtualFile.get(), editor, offset, paramsMap)) {
+                editorEventManager.rename(newName, offset);
+            }
             return;
         }
-        editorEventManager.rename(newName, offSet);
     }
 
     private boolean isDuplicateFunction(VirtualFile virtualFile, Editor editor, int offSet,
