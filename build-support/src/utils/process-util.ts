@@ -68,6 +68,59 @@ function formatDiagnostics(text: string): string {
   return output.join('');
 }
 
+const DEFAULT_OUTPUT_LIMIT = 16 * 1024 * 1024;
+const TRUNCATED = '[output truncated]';
+
+// Grow only as needed. Once full, keep the prefix and rotate the suffix in place.
+class OutputBuffer {
+  private bytes = Buffer.alloc(0);
+  private length = 0;
+  private cursor?: number;
+  private readonly limit: number;
+
+  constructor(limit = DEFAULT_OUTPUT_LIMIT) {
+    this.limit = Number.isSafeInteger(limit) && limit > 0 ? limit : DEFAULT_OUTPUT_LIMIT;
+  }
+
+  append(chunk: Buffer): void {
+    const count = Math.min(chunk.length, this.limit - this.length);
+    if (this.length + count > this.bytes.length) {
+      const capacity = Math.max(this.length + count, this.bytes.length * 2);
+      const expanded = Buffer.allocUnsafe(Math.min(this.limit, capacity));
+      this.bytes.copy(expanded, 0, 0, this.length);
+      this.bytes = expanded;
+    }
+    chunk.copy(this.bytes, this.length, 0, count);
+    this.length += count;
+    if (count < chunk.length) {
+      this.rotate(chunk.subarray(count));
+    }
+  }
+
+  private rotate(chunk: Buffer): void {
+    const start = Math.floor(this.limit / 2);
+    const size = this.limit - start;
+    if (chunk.length >= size) {
+      chunk.copy(this.bytes, start, chunk.length - size);
+      this.cursor = start;
+      return;
+    }
+    const offset = this.cursor ?? start;
+    const written = chunk.copy(this.bytes, offset);
+    chunk.copy(this.bytes, start, written);
+    this.cursor = start + (offset - start + chunk.length) % size;
+  }
+
+  finish(): Buffer {
+    if (this.cursor === undefined) {
+      return this.bytes.subarray(0, this.length);
+    }
+    const start = Math.floor(this.limit / 2);
+    return Buffer.concat([this.bytes.subarray(0, start), Buffer.from(TRUNCATED),
+      this.bytes.subarray(this.cursor), this.bytes.subarray(start, this.cursor)]);
+  }
+}
+
 /**
  * Tool class for executing commands.
  *
@@ -135,14 +188,7 @@ export class ProcessUtil {
       this.validateExecuteFile(command[0]);
       const start = Number(process.hrtime.bigint());
       const spawnChildProcess = spawn(command[0], command.slice(1), mergedOptions);
-      spawnChildProcess.stdout?.on('data', (data) => {
-        const stdoutStr = iconv.decode(<Buffer>data, this._ohosCharset);
-        this._log.debug(escapeLogField(stdoutStr));
-        result.stdout += stdoutStr;
-      });
-      spawnChildProcess.stderr?.on('data', (data) => {
-        result.errBuffer = Buffer.concat([result.errBuffer, <Buffer>data]);
-      });
+      this.captureOutput(spawnChildProcess, result, mergedOptions.maxBuffer);
       this.setupProcessFailHandler(spawnChildProcess);
 
       await this.handleProcessCompletion({
@@ -159,6 +205,24 @@ export class ProcessUtil {
       this.handleException(e, combine);
       return '';
     }
+  }
+
+  private captureOutput(child: ChildProcess, result: ExecuteResult, limit?: number): void {
+    const stdout = new OutputBuffer(limit);
+    const stderr = new OutputBuffer(limit);
+    const onOutput = (chunk: Buffer): void => stdout.append(chunk);
+    const onErrorOutput = (chunk: Buffer): void => stderr.append(chunk);
+    child.stdout?.on('data', onOutput);
+    child.stderr?.on('data', onErrorOutput);
+    child.once('close', () => {
+      child.stdout?.off('data', onOutput);
+      child.stderr?.off('data', onErrorOutput);
+      result.stdout = iconv.decode(stdout.finish(), this._ohosCharset);
+      result.errBuffer = stderr.finish();
+      if (result.stdout) {
+        this._log.debug(escapeLogField(result.stdout));
+      }
+    });
   }
 
   /**
@@ -234,12 +298,14 @@ export class ProcessUtil {
   }
 
   private setupProcessFailHandler(process: ChildProcess): void {
-    hvigorProcess.prependListener(HVIGOR_PROCESS_EVENT_ID.FAILED, () => {
+    const onFailure = (): void => {
       if (process.exitCode !== null || process.pid === undefined) {
         return;
       }
       this.killProcess(process.pid);
-    });
+    };
+    hvigorProcess.prependListener(HVIGOR_PROCESS_EVENT_ID.FAILED, onFailure);
+    process.once('close', () => hvigorProcess.removeListener(HVIGOR_PROCESS_EVENT_ID.FAILED, onFailure));
   }
 
   private killProcess(pid: number): void {
@@ -259,6 +325,7 @@ export class ProcessUtil {
     const {spawnChildProcess, result, filterMsgs, combine, specialLogCallBack, command, start} = options;
 
     return new Promise<void>((resolve, reject) => {
+      spawnChildProcess.once('error', reject);
       spawnChildProcess.once('close', (code) => {
         this._log.debug(
           `cjpm build after: ${formatTime(formatTimeToNumPair(Number(process.hrtime.bigint()) - start))}`
@@ -297,6 +364,9 @@ export class ProcessUtil {
       });
       const error = formatDiagnostics(stderr).replace(/^error:/gm, '\x1b[31merror\x1b[0m:');
       result.stderr = this.extractErrors(error).trim();
+      if (result.errBuffer.includes(TRUNCATED) && !result.stderr.includes(TRUNCATED)) {
+        result.stderr += os.EOL + TRUNCATED;
+      }
     }
   }
 
