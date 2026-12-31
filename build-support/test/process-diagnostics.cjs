@@ -82,4 +82,39 @@ async function checkLogs() {
   }
   console.log('Process diagnostics passed');
 }
-checkLogs().catch(error => { console.error(error); process.exitCode = 1; });
+async function capture(size, maxBuffer, stream = 'stdout') {
+  const script = `process.${stream}.write('A' + 'x'.repeat(${size - 2}) + 'Z')`;
+  let output;
+  await tool.execute({
+    command: [process.execPath, '-e', script],
+    options: {maxBuffer},
+    specialLogCallBack: result => {
+      output = result[stream];
+      return true;
+    }
+  });
+  return output;
+}
+
+async function checkLimits() {
+  for (const stream of ['stdout', 'stderr']) {
+    for (const size of [30, 31, 32]) {
+      const value = await capture(size, 31, stream);
+      if (size <= 31) {
+        assert.equal(value, 'A' + 'x'.repeat(size - 2) + 'Z');
+      } else {
+        assert.ok(value.startsWith('A') && value.endsWith('Z') && value.includes('[output truncated]'));
+      }
+    }
+  }
+  const [small, large] = await Promise.all([capture(16, 16), capture(1024 * 1024, 64, 'stderr')]);
+  assert.equal(small, 'A' + 'x'.repeat(14) + 'Z');
+  assert.ok(large.startsWith('A') && large.endsWith('Z') && large.length < 100);
+  logs.length = 0;
+  const script = "process.stderr.write('error: first\\n' + 'x'.repeat(500) + '\\nerror: last');process.exitCode=1";
+  await tool.execute({command: [process.execPath, '-e', script], options: {maxBuffer: 64}});
+  assert.ok(logs.some(line => line.includes('first') && line.includes('[output truncated]') && line.includes('last')));
+  console.log('Process output limits passed');
+}
+
+checkLogs().then(checkLimits).catch(error => { console.error(error); process.exitCode = 1; });
