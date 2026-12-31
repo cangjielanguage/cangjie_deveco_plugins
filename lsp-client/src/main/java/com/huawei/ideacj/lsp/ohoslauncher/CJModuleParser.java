@@ -385,7 +385,8 @@ public class CJModuleParser {
         for (String key : depsToml.toMap().keySet()) {
             Optional<Toml> optionalToml = depsToml.getTable(key);
             if (optionalToml.isEmpty()) {
-                return;
+                // A version string has no path or Git table. Other dependencies still need parsing.
+                continue;
             }
             Toml reqItem = optionalToml.get();
             Require req = new Require();
